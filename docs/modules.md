@@ -2,7 +2,7 @@
 
 # Modules
 
-The modules of cartography 0.145.0 a sync can run. Set a module's
+The modules of cartography 0.146.0 a sync can run. Set a module's
 variables and mount its files on the cartography worker's container. **Required**
 variables must be set, or its runs fail with an error naming them; a param listed
 with variables needs them only when it is used. **Addresses** say where cartography
@@ -33,6 +33,7 @@ Runs analysis jobs from the fixed mounted analysis directory.
 Cartography anthropic intelligence module.
 
 - **Required:** `CARTOGRAPHY_ANTHROPIC_API_KEY`
+- **Optional:** `CARTOGRAPHY_ANTHROPIC_COMPLIANCE_API_KEY`
 - **Params:** `anthropic_federation_rule_id`, `anthropic_organization_id`, `anthropic_service_account_id`, `anthropic_workspace_id`
 
 ## `aws`
@@ -41,7 +42,7 @@ AWS asset inventory using the mounted AWS configuration or AWS environment crede
 
 - **Optional:** `CARTOGRAPHY_AWS_PROFILE`, `CARTOGRAPHY_AWS_REGION`, `CARTOGRAPHY_AWS_DEFAULT_REGION`, `CARTOGRAPHY_AWS_CONFIG_FILE`, `CARTOGRAPHY_AWS_SHARED_CREDENTIALS_FILE`, `CARTOGRAPHY_AWS_ACCESS_KEY_ID`, `CARTOGRAPHY_AWS_SECRET_ACCESS_KEY`, `CARTOGRAPHY_AWS_SESSION_TOKEN`, `CARTOGRAPHY_AWS_CONTAINER_CREDENTIALS_RELATIVE_URI`, `CARTOGRAPHY_AWS_CONTAINER_CREDENTIALS_FULL_URI`, `CARTOGRAPHY_AWS_EC2_METADATA_SERVICE_ENDPOINT`, `CARTOGRAPHY_AWS_ROLE_ARN`, `CARTOGRAPHY_AWS_WEB_IDENTITY_TOKEN_FILE`
 - **Files:** `/etc/cartography/permission_relationships.yaml`
-- **Params:** `aws_sync_all_profiles`, `aws_regions`, `aws_organization_account_ids`, `aws_best_effort_mode`, `aws_cloudtrail_management_events_lookback_hours`, `aws_requested_syncs`, `aws_guardduty_severity_threshold`, `experimental_aws_inspector_batch`, `aws_tagging_api_cleanup_batch`, `aws_ssm_public_parameter_prefix_allowlist`
+- **Params:** `aws_sync_all_profiles`, `aws_regions`, `aws_organization_account_ids`, `aws_best_effort_mode`, `aws_cloudtrail_management_events_lookback_hours`, `aws_requested_syncs`, `aws_guardduty_severity_threshold`, `experimental_aws_inspector_batch`, `aws_tagging_api_cleanup_batch`, `aws_inspector_ecr_in_use_days`, `aws_ssm_public_parameter_prefix_allowlist`
 
 ## `azure`
 
@@ -50,6 +51,13 @@ Cartography azure intelligence module.
 - **Optional:** `CARTOGRAPHY_AZURE_CLIENT_SECRET`
 - **Files:** `/etc/cartography/azure_permission_relationships.yaml`
 - **Params:** `azure_sync_all_subscriptions`, `azure_sp_auth`, `azure_tenant_id`, `azure_client_id`, `azure_subscription_id`, `azure_requested_syncs`
+
+## `baseten`
+
+Cartography baseten intelligence module.
+
+- **Required:** `CARTOGRAPHY_BASETEN_API_KEY`
+- **Params:** `baseten_skip_cleanup`
 
 ## `bbot`
 
@@ -63,6 +71,7 @@ Cartography bigfix intelligence module.
 
 - **Required:** `CARTOGRAPHY_BIGFIX_PASSWORD`
 - **Addresses:** `CARTOGRAPHY_BIGFIX_ROOT_URL` (required)
+- **Optional:** `CARTOGRAPHY_BIGFIX_CA_BUNDLE`
 - **Params:** `bigfix_username`
 
 ## `bitbucket`
@@ -106,7 +115,7 @@ NIST NVD CVE feed.
 
 ## `cve_metadata`
 
-CVE metadata enrichment from NVD and EPSS; run after CVE-producing modules.
+CVE metadata enrichment, from every source by default; run after CVE-producing modules.
 
 - **Optional:** `CARTOGRAPHY_NIST_NVD_TOKEN`
 - **Params:** `cve_metadata_src`
@@ -118,6 +127,21 @@ Cartography databricks intelligence module.
 - **Addresses:** `CARTOGRAPHY_DATABRICKS_WORKSPACE_URL` (required), `CARTOGRAPHY_DATABRICKS_ACCOUNT_HOST` (default `https://accounts.cloud.databricks.com`)
 - **Optional:** `CARTOGRAPHY_DATABRICKS_TOKEN`, `CARTOGRAPHY_DATABRICKS_CLIENT_SECRET`, `CARTOGRAPHY_DATABRICKS_ACCOUNT_CLIENT_SECRET`, `CARTOGRAPHY_DATABRICKS_AZURE_CLIENT_SECRET`
 - **Params:** `databricks_client_id`, `databricks_account_id`, `databricks_account_client_id`, `databricks_azure_tenant_id`, `databricks_azure_client_id`
+
+## `datadog`
+
+Datadog access governance, with an API key and an application key.
+
+- **Required:** `CARTOGRAPHY_DATADOG_API_KEY`, `CARTOGRAPHY_DATADOG_APP_KEY`
+- **Addresses:** `CARTOGRAPHY_DATADOG_SITE` (default `datadoghq.com`)
+
+## `devin`
+
+Cartography devin intelligence module.
+
+- **Required:** `CARTOGRAPHY_DEVIN_API_KEY`
+- **Addresses:** `CARTOGRAPHY_DEVIN_API_URL` (default `https://api.devin.ai`)
+- **Params:** `devin_enterprise_id`
 
 ## `digitalocean`
 
@@ -137,6 +161,20 @@ Cartography duo intelligence module.
 
 - **Required:** `CARTOGRAPHY_DUO_API_KEY`, `CARTOGRAPHY_DUO_API_SECRET`
 - **Addresses:** `CARTOGRAPHY_DUO_API_HOSTNAME` (required)
+
+## `fireworks`
+
+Cartography fireworks intelligence module.
+
+- **Required:** `CARTOGRAPHY_FIREWORKS_API_KEY`
+- **Params:** `fireworks_account_id`
+
+## `fivetran`
+
+Cartography fivetran intelligence module.
+
+- **Required:** `CARTOGRAPHY_FIVETRAN_API_KEY`, `CARTOGRAPHY_FIVETRAN_API_SECRET`
+- **Params:** `fivetran_account_id`
 
 ## `gcp`
 
@@ -174,6 +212,14 @@ Cartography gsuite intelligence module.
 
 - **Required:** `CARTOGRAPHY_GSUITE_GOOGLE_APPLICATION_CREDENTIALS`
 - **Params:** `gsuite_auth_method`
+
+## `hex`
+
+Cartography hex intelligence module.
+
+- **Required:** `CARTOGRAPHY_HEX_API_TOKEN`
+- **Addresses:** `CARTOGRAPHY_HEX_API_URL` (default `https://app.hex.tech`)
+- **Params:** `hex_workspace_id`
 
 ## `huntress`
 
@@ -294,6 +340,14 @@ Cartography oci intelligence module.
 - **Optional:** `CARTOGRAPHY_OCI_CONFIG_FILE`, `CARTOGRAPHY_OCI_CONFIG_PROFILE`, `CARTOGRAPHY_OCI_CLI_AUTH`, `CARTOGRAPHY_OCI_CLI_REGION`
 - **Params:** `oci_sync_all_profiles`
 
+## `oci_registry`
+
+Images in any OCI registry; run before the modules whose containers use them.
+
+- **Addresses:** `CARTOGRAPHY_OCI_REGISTRY_URL` (required)
+- **Optional:** `CARTOGRAPHY_OCI_REGISTRY_PASSWORD`
+- **Params:** `oci_registry_username`, `oci_registry_repositories`
+
 ## `okta`
 
 Cartography okta intelligence module.
@@ -342,6 +396,13 @@ Cartography pagerduty intelligence module.
 
 - **Required:** `CARTOGRAPHY_PAGERDUTY_API_KEY`
 - **Params:** `pagerduty_request_timeout`
+
+## `pylon`
+
+Cartography pylon intelligence module.
+
+- **Required:** `CARTOGRAPHY_PYLON_API_TOKEN`
+- **Addresses:** `CARTOGRAPHY_PYLON_BASE_URL`
 
 ## `railway`
 
@@ -448,6 +509,14 @@ Cartography supabase intelligence module.
 - **Addresses:** `CARTOGRAPHY_SUPABASE_BASE_URL` (default `https://api.supabase.com`)
 - **Params:** `supabase_organizations`
 
+## `sweet`
+
+Cartography sweet intelligence module.
+
+- **Required:** `CARTOGRAPHY_SWEET_API_KEY`, `CARTOGRAPHY_SWEET_API_SECRET`
+- **Addresses:** `CARTOGRAPHY_SWEET_API_URL` (default `https://eapi.sweet.security`)
+- **Params:** `sweet_tenant_id`, `sweet_min_score`
+
 ## `syft`
 
 Cartography syft intelligence module.
@@ -475,6 +544,12 @@ Cartography tenable intelligence module.
 Cartography trivy intelligence module.
 
 - **Files:** `/etc/cartography/reports/trivy`
+
+## `trufflehog`
+
+TruffleHog image scan results, from the fixed report directory.
+
+- **Files:** `/etc/cartography/reports/trufflehog`
 
 ## `ubuntu`
 
@@ -519,6 +594,13 @@ Cartography zendesk intelligence module.
 
 - **Required:** `CARTOGRAPHY_ZENDESK_OAUTH_TOKEN`
 - **Params:** `zendesk_subdomain`
+
+## `zitadel`
+
+Cartography zitadel intelligence module.
+
+- **Required:** `CARTOGRAPHY_ZITADEL_TOKEN`
+- **Addresses:** `CARTOGRAPHY_ZITADEL_URL` (required)
 
 ## `zizmor`
 

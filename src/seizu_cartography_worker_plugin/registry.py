@@ -29,7 +29,7 @@ from typing import cast
 
 # The cartography release this registry was reviewed against, and the start of this
 # package's own version. contract_check compares it with an installed CLI.
-CARTOGRAPHY_VERSION = "0.145.0"
+CARTOGRAPHY_VERSION = "0.146.0"
 
 # Global character allowlist for string values (defense in depth on top of the
 # per-flag pattern): no whitespace, quotes, or control characters. Some flags
@@ -255,7 +255,7 @@ _GOOGLE_ENV_MAPPINGS = _sdk_env_mappings(_GOOGLE_SDK_ENV)
 _ID_LIST = r"[A-Za-z0-9_.,:-]+"
 _SYNC_LIST = r"[a-z0-9_,:-]+"
 
-# This is deliberately exhaustive for Cartography 0.145.0. Options whose value
+# This is deliberately exhaustive for Cartography 0.146.0. Options whose value
 # is an environment-variable name or a filesystem path are fixed here, and those
 # naming a service are worker settings (``addresses``), rather than exposed to
 # schedule authors. Deprecated aliases (the ``entra`` names and legacy
@@ -315,8 +315,12 @@ MODULE_REGISTRY: dict[str, CartographyModuleSpec] = {
             _flag("anthropic_service_account_id"),
             _flag("anthropic_workspace_id"),
         ),
-        fixed_argv=("--anthropic-apikey-env-var=CARTOGRAPHY_ANTHROPIC_API_KEY",),
+        fixed_argv=(
+            "--anthropic-apikey-env-var=CARTOGRAPHY_ANTHROPIC_API_KEY",
+            "--anthropic-compliance-apikey-env-var=CARTOGRAPHY_ANTHROPIC_COMPLIANCE_API_KEY",
+        ),
         required_env=("CARTOGRAPHY_ANTHROPIC_API_KEY",),
+        optional_env=("CARTOGRAPHY_ANTHROPIC_COMPLIANCE_API_KEY",),
     ),
     "aws": _module(
         "aws",
@@ -339,6 +343,12 @@ MODULE_REGISTRY: dict[str, CartographyModuleSpec] = {
             ),
             _flag("experimental_aws_inspector_batch", type=NUMBER, default=1000),
             _flag("aws_tagging_api_cleanup_batch", type=NUMBER, default=1000, min_value=1),
+            _flag(
+                "aws_inspector_ecr_in_use_days",
+                type=NUMBER,
+                min_value=2,
+                description="Sync findings on an ECR image only if ECS or EKS used it in this many days. Default: all.",
+            ),
             _flag("aws_ssm_public_parameter_prefix_allowlist", pattern=r"[A-Za-z0-9/_.,-]+"),
         ),
         fixed_argv=("--permission-relationships-file=/etc/cartography/permission_relationships.yaml",),
@@ -479,6 +489,8 @@ MODULE_REGISTRY: dict[str, CartographyModuleSpec] = {
         fixed_argv=("--github-config-env-var=CARTOGRAPHY_GITHUB_CONFIG",),
         required_env=("CARTOGRAPHY_GITHUB_CONFIG",),
         env_aliases=(("CARTOGRAPHY_GITHUB_CONFIG", ("CARTOGRAPHY_GITHUB_TOKEN",)),),
+        # A run with it fails unless every organization has a snapshot, so a fixed path can't always be passed.
+        unsupported_flags=("--github-enterprise-server-token-source",),
     ),
     "gitlab": _module(
         "gitlab",
@@ -565,6 +577,10 @@ MODULE_REGISTRY: dict[str, CartographyModuleSpec] = {
         flags=(_flag("bigfix_username", pattern=ANY_VALUE),),
         fixed_argv=("--bigfix-password-env-var=CARTOGRAPHY_BIGFIX_PASSWORD",),
         required_env=("CARTOGRAPHY_BIGFIX_PASSWORD",),
+        # An operator's file for a private CA, read by requests. The flag for it has no way to be left out.
+        optional_env=("CARTOGRAPHY_BIGFIX_CA_BUNDLE",),
+        env_mappings=(("CARTOGRAPHY_BIGFIX_CA_BUNDLE", "REQUESTS_CA_BUNDLE"),),
+        unsupported_flags=("--bigfix-ca-bundle",),
     ),
     "duo": _module(
         "duo",
@@ -681,10 +697,10 @@ MODULE_REGISTRY: dict[str, CartographyModuleSpec] = {
     ),
     "cve_metadata": _module(
         "cve_metadata",
-        flags=(_flag("cve_metadata_src", type=STRING_LIST, choices=("nvd", "epss")),),
+        flags=(_flag("cve_metadata_src", type=STRING_LIST, choices=("nvd", "epss", "kev", "vulnrichment", "euvd")),),
         fixed_argv=("--cve-metadata-nist-api-key-env-var=CARTOGRAPHY_NIST_NVD_TOKEN",),
         optional_env=("CARTOGRAPHY_NIST_NVD_TOKEN",),
-        description="CVE metadata enrichment from NVD and EPSS; run after CVE-producing modules.",
+        description="CVE metadata enrichment, from every source by default; run after CVE-producing modules.",
     ),
     "slack": _module(
         "slack",
@@ -936,6 +952,111 @@ MODULE_REGISTRY: dict[str, CartographyModuleSpec] = {
         "analysis",
         fixed_argv=("--analysis-job-directory=/etc/cartography/analysis",),
         description="Runs analysis jobs from the fixed mounted analysis directory.",
+    ),
+    "baseten": _module(
+        "baseten",
+        flags=(
+            _flag(
+                "baseten_skip_cleanup",
+                type=BOOLEAN,
+                description="Keep nodes Baseten no longer returns, for a key that can't see the whole organization.",
+            ),
+        ),
+        fixed_argv=("--baseten-api-key-env-var=CARTOGRAPHY_BASETEN_API_KEY",),
+        required_env=("CARTOGRAPHY_BASETEN_API_KEY",),
+    ),
+    "datadog": _module(
+        "datadog",
+        # Becomes https://api.<site>.
+        addresses=(_address("datadog_site", default="datadoghq.com"),),
+        fixed_argv=(
+            "--datadog-api-key-env-var=CARTOGRAPHY_DATADOG_API_KEY",
+            "--datadog-app-key-env-var=CARTOGRAPHY_DATADOG_APP_KEY",
+        ),
+        # The CLI refuses a named variable that is empty, so both are needed.
+        required_env=("CARTOGRAPHY_DATADOG_API_KEY", "CARTOGRAPHY_DATADOG_APP_KEY"),
+        description="Datadog access governance, with an API key and an application key.",
+    ),
+    "devin": _module(
+        "devin",
+        addresses=(_address("devin_api_url", default="https://api.devin.ai"),),
+        flags=(_flag("devin_enterprise_id", description="Required. A stable name for the enterprise in the graph."),),
+        fixed_argv=("--devin-api-key-env-var=CARTOGRAPHY_DEVIN_API_KEY",),
+        required_env=("CARTOGRAPHY_DEVIN_API_KEY",),
+    ),
+    "fireworks": _module(
+        "fireworks",
+        flags=(_flag("fireworks_account_id", description="Required. Without it nothing is synced."),),
+        fixed_argv=("--fireworks-apikey-env-var=CARTOGRAPHY_FIREWORKS_API_KEY",),
+        required_env=("CARTOGRAPHY_FIREWORKS_API_KEY",),
+    ),
+    "fivetran": _module(
+        "fivetran",
+        flags=(_flag("fivetran_account_id", description="Required."),),
+        fixed_argv=(
+            "--fivetran-api-key-env-var=CARTOGRAPHY_FIVETRAN_API_KEY",
+            "--fivetran-api-secret-env-var=CARTOGRAPHY_FIVETRAN_API_SECRET",
+        ),
+        required_env=("CARTOGRAPHY_FIVETRAN_API_KEY", "CARTOGRAPHY_FIVETRAN_API_SECRET"),
+    ),
+    "hex": _module(
+        "hex",
+        addresses=(_address("hex_api_url", default="https://app.hex.tech"),),
+        flags=(_flag("hex_workspace_id", description="Fail unless the token is for this workspace."),),
+        fixed_argv=("--hex-api-token-env-var=CARTOGRAPHY_HEX_API_TOKEN",),
+        required_env=("CARTOGRAPHY_HEX_API_TOKEN",),
+    ),
+    "oci_registry": _module(
+        "oci_registry",
+        addresses=(_address("oci_registry_url", required=True),),
+        flags=(
+            _flag("oci_registry_username", pattern=ANY_VALUE, description="Omit for anonymous access."),
+            _flag(
+                "oci_registry_repositories",
+                pattern=r"[a-z0-9._/,-]+",
+                description="Comma-separated repositories. Required when the registry has no catalog.",
+            ),
+        ),
+        fixed_argv=("--oci-registry-password-env-var=CARTOGRAPHY_OCI_REGISTRY_PASSWORD",),
+        optional_env=("CARTOGRAPHY_OCI_REGISTRY_PASSWORD",),
+        description="Images in any OCI registry; run before the modules whose containers use them.",
+    ),
+    "pylon": _module(
+        "pylon",
+        # Without one, cartography picks the region the token is for.
+        addresses=(_address("pylon_base_url"),),
+        fixed_argv=("--pylon-api-token-env-var=CARTOGRAPHY_PYLON_API_TOKEN",),
+        required_env=("CARTOGRAPHY_PYLON_API_TOKEN",),
+    ),
+    "sweet": _module(
+        "sweet",
+        addresses=(_address("sweet_api_url", default="https://eapi.sweet.security"),),
+        flags=(
+            _flag("sweet_tenant_id", description="Required. A stable name for the tenant in the graph."),
+            _flag(
+                "sweet_min_score",
+                type=NUMBER,
+                min_value=0,
+                max_value=10,
+                description="Lowest score of the vulnerabilities to sync, as a whole number. Default: all.",
+            ),
+        ),
+        fixed_argv=(
+            "--sweet-api-key-env-var=CARTOGRAPHY_SWEET_API_KEY",
+            "--sweet-api-secret-env-var=CARTOGRAPHY_SWEET_API_SECRET",
+        ),
+        required_env=("CARTOGRAPHY_SWEET_API_KEY", "CARTOGRAPHY_SWEET_API_SECRET"),
+    ),
+    "trufflehog": _module(
+        "trufflehog",
+        fixed_argv=("--trufflehog-source=/etc/cartography/reports/trufflehog",),
+        description="TruffleHog image scan results, from the fixed report directory.",
+    ),
+    "zitadel": _module(
+        "zitadel",
+        addresses=(_address("zitadel_url", required=True),),
+        fixed_argv=("--zitadel-token-env-var=CARTOGRAPHY_ZITADEL_TOKEN",),
+        required_env=("CARTOGRAPHY_ZITADEL_TOKEN",),
     ),
 }
 

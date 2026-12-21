@@ -36,7 +36,7 @@ def test_fields_come_from_the_registry() -> None:
     assert (aws["aws_sync_all_profiles"].type, aws["aws_sync_all_profiles"].default) == ("boolean", True)
     assert aws["aws_guardduty_severity_threshold"].type == "select"
     (sources,) = (f for f in runs.item_schemas["cve_metadata"] if f.name == "cve_metadata_src")
-    assert (sources.type, sources.options) == ("string_list", ["nvd", "epss"])
+    assert (sources.type, sources.options) == ("string_list", ["nvd", "epss", "kev", "vulnrichment", "euvd"])
 
 
 def test_fields_never_show_credentials_or_container_paths() -> None:

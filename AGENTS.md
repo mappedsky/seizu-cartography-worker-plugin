@@ -58,8 +58,8 @@ fits:
 | The value | In the registry |
 |---|---|
 | Is a credential, or names the variable holding one | `fixed_argv` with a fixed `CARTOGRAPHY_*` name, and `required_env` or `optional_env` |
-| Is a file or directory | `fixed_argv` with a fixed container path |
-| Decides which server is contacted: a URL, host, domain, endpoint, region host or proxy | `addresses`, with `_address(...)`. Never a param, even for a module without credentials, and even if the default is the vendor's |
+| Is a file or directory | `fixed_argv` with a fixed container path. If the file is optional, a variable the library reads instead, through `env_mappings` |
+| Decides which server is contacted: a URL, host, domain, site, endpoint, region host or proxy | `addresses`, with `_address(...)`. Never a param, even for a module without credentials, and even if the default is the vendor's |
 | Is part of a hostname, as in `https://{account}.vendor.com` | A param with a `pattern` of the vendor's own format, and a case in `test_params_built_into_a_hostname_cannot_change_the_host` |
 | Cannot be decided from the code | `unsupported_flags`, with the reason |
 | Is anything else | A param. Without a `pattern` it cannot hold `/`, `@`, `#` or `?`. Use `pattern=ANY_VALUE` only after checking that the value never reaches a hostname |

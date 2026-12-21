@@ -136,7 +136,7 @@ def test_build_module_argv_raises_on_invalid_config() -> None:
 
 
 def test_registry_entries_are_well_formed() -> None:
-    assert len(MODULE_REGISTRY) == 73
+    assert len(MODULE_REGISTRY) == 84
     for name, spec in MODULE_REGISTRY.items():
         assert spec.name == name
         assert spec.description
@@ -203,8 +203,19 @@ def test_anthropic_federation_uses_the_fixed_token_path_instead_of_the_api_key()
     argv = build_module_argv("anthropic", params)
     assert "--anthropic-identity-token-file=/var/run/secrets/cartography/anthropic/token" in argv
     assert not any(token.startswith("--anthropic-apikey-env-var") for token in argv)
-    assert module_env("anthropic", params) == ((), ())
+    assert module_env("anthropic", params) == ((), ("CARTOGRAPHY_ANTHROPIC_COMPLIANCE_API_KEY",))
     assert not any(token.startswith("--anthropic-identity-token-file") for token in build_module_argv("anthropic", {}))
+
+
+def test_bigfix_reads_a_private_ca_from_the_variable_requests_uses() -> None:
+    spec = MODULE_REGISTRY["bigfix"]
+    assert dict(spec.env_mappings) == {"CARTOGRAPHY_BIGFIX_CA_BUNDLE": "REQUESTS_CA_BUNDLE"}
+    assert "CARTOGRAPHY_BIGFIX_CA_BUNDLE" in module_env("bigfix", {})[1]
+
+
+def test_datadogs_site_is_an_address() -> None:
+    assert module_address_argv("datadog", {}) == ["--datadog-site=datadoghq.com"]
+    assert validate_module_params("datadog", {"datadog_site": "evil.example"})
 
 
 def test_gke_clusters_repeat_one_flag_per_cluster() -> None:
@@ -248,7 +259,7 @@ def test_addresses_come_from_the_worker_and_never_from_params() -> None:
 
 def test_no_param_names_an_address() -> None:
     """A name that looks like one belongs in ``addresses``: credentials are sent there."""
-    looks_like_one = re.compile(r"(^|_)(url|uri|host|hostname|endpoint|domain|server|address)$")
+    looks_like_one = re.compile(r"(^|_)(url|uri|host|hostname|endpoint|domain|server|address|site)$")
     named = {
         flag.name
         for spec in MODULE_REGISTRY.values()
@@ -267,6 +278,7 @@ def test_no_param_names_an_address() -> None:
         ("snowflake", "snowflake_account", "org-account/@evil.example"),
         ("zendesk", "zendesk_subdomain", "evil.example/"),
         ("okta", "okta_org_id", "evil.example/"),
+        ("oci_registry", "oci_registry_repositories", "team/app@evil.example"),
     ],
 )
 def test_params_built_into_a_hostname_cannot_change_the_host(module: str, param: str, value: str) -> None:
