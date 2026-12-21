@@ -3,7 +3,7 @@ import json
 from typing import Any
 
 import pytest
-from reporting.workflow_plugins import WorkflowInputContext
+from reporting.workflow_plugins import WorkflowConfigError, WorkflowInputContext
 
 from seizu_cartography_worker_plugin import config, settings
 from seizu_cartography_worker_plugin.registry import ALWAYS_ENABLED_MODULES, CARTOGRAPHY_VERSION, MODULE_REGISTRY
@@ -102,6 +102,22 @@ def test_build_input(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_build_input_refuses_a_malformed_config() -> None:
     with pytest.raises(ValueError, match="non-empty"):
         config.build_input(_context())
+
+
+def test_saved_addresses_are_dropped_only_when_they_are_the_default() -> None:
+    default = {"module": "gitlab", "params": {"gitlab_url": "https://gitlab.com", "gitlab_organization_id": 1}}
+    custom = {"module": "gitlab", "params": {"gitlab_url": "https://git.example"}}
+    migrated = config.migrate_parameters({"module_runs": [default, custom]})
+    assert migrated["module_runs"] == [{"module": "gitlab", "params": {"gitlab_organization_id": 1}}, custom]
+    assert default["params"]["gitlab_url"] == "https://gitlab.com"  # type: ignore[index]
+    assert "set CARTOGRAPHY_GITLAB_URL there" in (config.validate_config(migrated) or "")
+    with pytest.raises(WorkflowConfigError, match="CARTOGRAPHY_GITLAB_URL"):
+        config.build_input(_context(**migrated))
+
+
+@pytest.mark.parametrize("value", ["nope", ["nope"], [{"module": "nope", "params": {"a": 1}}], [{"module": "cve"}]])
+def test_migration_leaves_what_it_cannot_read(value: object) -> None:
+    assert config.migrate_parameters({"module_runs": value}) == {"module_runs": value}
 
 
 def test_invalid_settings_are_named(monkeypatch: pytest.MonkeyPatch) -> None:

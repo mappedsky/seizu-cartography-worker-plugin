@@ -4,20 +4,26 @@ This is the security boundary for user-configured cartography runs: a module
 run may only ever produce argv the registry approves. Users pick a module and
 set typed params; every credential flag hardcodes the env-var *name* (the
 ``--*-env-var`` indirection cartography supports) and every file path is a
-fixed container path — user input never names an env var, a path, or the
-Neo4j URI. Values are validated per flag and against a global character
-allowlist, and always emitted as a single ``--flag=value`` token, so a value
-can never become its own argv token.
+fixed container path, and every service address is a worker setting — user
+input never names an env var, a path, the Neo4j URI, or where a credential is
+sent. Values are validated per flag and against a global character allowlist, and
+always emitted as a single ``--flag=value`` token, so a value can never become its
+own argv token.
+
+Adding a module or a param: follow "Adding a module or param" in AGENTS.md.
 
 Seizu reads it to build the form and check a config as it is saved. The worker
 installs the same package and is where it is enforced: the activity validates
-every payload against its own copy and builds argv itself, so neither a forged
-Temporal payload nor anything Seizu accepted can escape the allowlist.
+every payload against its own copy and builds argv itself, so a forged Temporal
+payload can't escape the allowlist. A saved run holds only the params a user set,
+and the worker's copy supplies the defaults, so changing a default, or what a param
+does, makes a version incompatible with older ones.
 
 Standard library only: the worker imports this module.
 """
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import cast
 
@@ -30,6 +36,12 @@ CARTOGRAPHY_VERSION = "0.145.0"
 # intentionally accept regex/URL punctuation; argv is never passed to a shell.
 VALUE_PATTERN = r"[A-Za-z0-9._/@:,+=?&%#{}\[\]\\^$|()*!-]+"
 _VALUE_RE = re.compile(VALUE_PATTERN)
+
+# What a STRING param accepts when it has no pattern: no "/", "@", "#", "?" or
+# other character that could end or redirect a hostname it is built into.
+DEFAULT_STRING_PATTERN = r"[A-Za-z0-9._:,=+-]+"
+# For a param whose use in cartography was read and never reaches a URL's host.
+ANY_VALUE = VALUE_PATTERN
 
 BOOLEAN = "boolean"
 NUMBER = "number"
@@ -62,7 +74,7 @@ class FlagSpec:
     description: str = ""
     # Applied when the param is absent from the run's params.
     default: bool | int | str | None = None
-    pattern: str | None = None  # re.fullmatch for STRING values
+    pattern: str | None = None  # re.fullmatch for STRING values; None is DEFAULT_STRING_PATTERN
     choices: tuple[str, ...] = ()  # for ENUM and STRING_LIST item values
     min_value: int | None = None
     max_value: int | None = None
@@ -79,12 +91,28 @@ class FlagSpec:
 
 
 @dataclass(frozen=True)
+class AddressSpec:
+    """A cartography CLI flag naming a service, set by the operator on the worker.
+
+    Cartography sends the module's credentials to it, so it is never a param.
+    """
+
+    name: str  # e.g. "wiz_auth_url", also the param it is refused as
+    flag: str  # e.g. "--wiz-auth-url"
+    env: str  # the worker's variable, e.g. "CARTOGRAPHY_WIZ_AUTH_URL"
+    default: str | None = None
+    # Without it cartography skips the module and still reports success.
+    required: bool = False
+
+
+@dataclass(frozen=True)
 class CartographyModuleSpec:
     """One cartography sync stage runnable from a scheduled sync."""
 
     name: str  # the --selected-modules name
     description: str
     flags: tuple[FlagSpec, ...] = ()
+    addresses: tuple[AddressSpec, ...] = ()
     # Constant argv appended for every run: credential env-var-NAME flags and
     # fixed container paths. Never derived from user input.
     fixed_argv: tuple[str, ...] = ()
@@ -177,10 +205,21 @@ def _flag(
     )
 
 
+def _address(name: str, *, default: str | None = None, required: bool = False) -> AddressSpec:
+    return AddressSpec(
+        name=name,
+        flag=f"--{name.replace('_', '-')}",
+        env=_cartography_env(name.upper()),
+        default=default,
+        required=required,
+    )
+
+
 def _module(
     name: str,
     *,
     flags: tuple[FlagSpec, ...] = (),
+    addresses: tuple[AddressSpec, ...] = (),
     fixed_argv: tuple[str, ...] = (),
     required_env: tuple[str, ...] = (),
     optional_env: tuple[str, ...] = (),
@@ -193,6 +232,7 @@ def _module(
         name=name,
         description=description or f"Cartography {name.replace('_', ' ')} intelligence module.",
         flags=flags,
+        addresses=addresses,
         fixed_argv=fixed_argv,
         required_env=required_env,
         optional_env=optional_env,
@@ -216,10 +256,11 @@ _ID_LIST = r"[A-Za-z0-9_.,:-]+"
 _SYNC_LIST = r"[a-z0-9_,:-]+"
 
 # This is deliberately exhaustive for Cartography 0.145.0. Options whose value
-# is an environment-variable name or a filesystem path are fixed here rather
-# than exposed to schedule authors. Deprecated aliases (the ``entra`` names and
-# legacy report-source flags) are omitted in favor of their canonical option,
-# and each module's ``unsupported_flags`` names the options never emitted.
+# is an environment-variable name or a filesystem path are fixed here, and those
+# naming a service are worker settings (``addresses``), rather than exposed to
+# schedule authors. Deprecated aliases (the ``entra`` names and legacy
+# report-source flags) are omitted in favor of their canonical option, and each
+# module's ``unsupported_flags`` names the options never emitted.
 MODULE_REGISTRY: dict[str, CartographyModuleSpec] = {
     "create-indexes": _module(
         "create-indexes",
@@ -227,20 +268,20 @@ MODULE_REGISTRY: dict[str, CartographyModuleSpec] = {
     ),
     "airbyte": _module(
         "airbyte",
-        flags=(
-            _flag("airbyte_client_id"),
-            _flag("airbyte_api_url", default="https://api.airbyte.com/v1"),
-        ),
+        addresses=(_address("airbyte_api_url", default="https://api.airbyte.com/v1"),),
+        flags=(_flag("airbyte_client_id"),),
         fixed_argv=("--airbyte-client-secret-env-var=CARTOGRAPHY_AIRBYTE_CLIENT_SECRET",),
         required_env=("CARTOGRAPHY_AIRBYTE_CLIENT_SECRET",),
     ),
     "databricks": _module(
         "databricks",
+        addresses=(
+            _address("databricks_workspace_url", required=True),
+            _address("databricks_account_host", default="https://accounts.cloud.databricks.com"),
+        ),
         flags=(
-            _flag("databricks_workspace_url"),
             _flag("databricks_client_id"),
             _flag("databricks_account_id"),
-            _flag("databricks_account_host", default="https://accounts.cloud.databricks.com"),
             _flag("databricks_account_client_id"),
             _flag("databricks_azure_tenant_id"),
             _flag("databricks_azure_client_id"),
@@ -341,7 +382,7 @@ MODULE_REGISTRY: dict[str, CartographyModuleSpec] = {
     ),
     "crowdstrike": _module(
         "crowdstrike",
-        flags=(_flag("crowdstrike_api_url"),),
+        addresses=(_address("crowdstrike_api_url"),),
         fixed_argv=(
             "--crowdstrike-client-id-env-var=CARTOGRAPHY_CROWDSTRIKE_CLIENT_ID",
             "--crowdstrike-client-secret-env-var=CARTOGRAPHY_CROWDSTRIKE_CLIENT_SECRET",
@@ -388,7 +429,7 @@ MODULE_REGISTRY: dict[str, CartographyModuleSpec] = {
     ),
     "cve": _module(
         "cve",
-        flags=(_flag("nist_cve_url", default="https://services.nvd.nist.gov/rest/json/cves/2.0/"),),
+        addresses=(_address("nist_cve_url", default="https://services.nvd.nist.gov/rest/json/cves/2.0/"),),
         fixed_argv=("--cve-enabled", "--cve-api-key-env-var=CARTOGRAPHY_NIST_NVD_TOKEN"),
         optional_env=("CARTOGRAPHY_NIST_NVD_TOKEN",),
         description="NIST NVD CVE feed.",
@@ -401,10 +442,14 @@ MODULE_REGISTRY: dict[str, CartographyModuleSpec] = {
     ),
     "okta": _module(
         "okta",
+        addresses=(_address("okta_base_domain", default="okta.com"),),
         flags=(
             _flag("okta_org_id", pattern=r"[A-Za-z0-9.-]+"),
-            _flag("okta_base_domain", default="okta.com"),
-            _flag("okta_saml_role_regex", default=r"^aws\#\S+\#(?{{role}}[\w\-]+)\#(?{{accountid}}\d+)$"),
+            _flag(
+                "okta_saml_role_regex",
+                pattern=ANY_VALUE,
+                default=r"^aws\#\S+\#(?{{role}}[\w\-]+)\#(?{{accountid}}\d+)$",
+            ),
             _flag(
                 "okta_client_id",
                 description=(
@@ -437,8 +482,8 @@ MODULE_REGISTRY: dict[str, CartographyModuleSpec] = {
     ),
     "gitlab": _module(
         "gitlab",
+        addresses=(_address("gitlab_url", default="https://gitlab.com"),),
         flags=(
-            _flag("gitlab_url", default="https://gitlab.com"),
             _flag("gitlab_organization_id", type=NUMBER),
             _flag("gitlab_commits_since_days", type=NUMBER, default=90),
         ),
@@ -452,15 +497,16 @@ MODULE_REGISTRY: dict[str, CartographyModuleSpec] = {
     ),
     "kandji": _module(
         "kandji",
-        flags=(_flag("kandji_base_uri"), _flag("kandji_tenant_id")),
+        addresses=(_address("kandji_base_uri", required=True),),
+        flags=(_flag("kandji_tenant_id"),),
         fixed_argv=("--kandji-token-env-var=CARTOGRAPHY_KANDJI_TOKEN",),
         required_env=("CARTOGRAPHY_KANDJI_TOKEN",),
     ),
     "keycloak": _module(
         "keycloak",
+        addresses=(_address("keycloak_url", required=True),),
         flags=(
-            _flag("keycloak_client_id"),
-            _flag("keycloak_url"),
+            _flag("keycloak_client_id", pattern=ANY_VALUE),
             _flag("keycloak_realm", default="master"),
         ),
         fixed_argv=("--keycloak-client-secret-env-var=CARTOGRAPHY_KEYCLOAK_CLIENT_SECRET",),
@@ -468,10 +514,10 @@ MODULE_REGISTRY: dict[str, CartographyModuleSpec] = {
     ),
     "salesforce": _module(
         "salesforce",
+        addresses=(_address("salesforce_login_url", default="https://login.salesforce.com"),),
         flags=(
-            _flag("salesforce_login_url", default="https://login.salesforce.com"),
             _flag("salesforce_client_id"),
-            _flag("salesforce_username"),
+            _flag("salesforce_username", pattern=ANY_VALUE),
         ),
         fixed_argv=(
             "--salesforce-client-secret-env-var=CARTOGRAPHY_SALESFORCE_CLIENT_SECRET",
@@ -493,7 +539,7 @@ MODULE_REGISTRY: dict[str, CartographyModuleSpec] = {
                 ),
             ),
             _flag("gke_endpoint", type=ENUM, default="dns", choices=("dns", "private", "public")),
-            _flag("gke_impersonate_service_account"),
+            _flag("gke_impersonate_service_account", pattern=ANY_VALUE),
         ),
         fixed_argv=("--k8s-kubeconfig=/etc/cartography/kube.config",),
         optional_env=(*_AWS_OPTIONAL_ENV, *_GOOGLE_OPTIONAL_ENV),
@@ -515,13 +561,14 @@ MODULE_REGISTRY: dict[str, CartographyModuleSpec] = {
     ),
     "bigfix": _module(
         "bigfix",
-        flags=(_flag("bigfix_username"), _flag("bigfix_root_url")),
+        addresses=(_address("bigfix_root_url", required=True),),
+        flags=(_flag("bigfix_username", pattern=ANY_VALUE),),
         fixed_argv=("--bigfix-password-env-var=CARTOGRAPHY_BIGFIX_PASSWORD",),
         required_env=("CARTOGRAPHY_BIGFIX_PASSWORD",),
     ),
     "duo": _module(
         "duo",
-        flags=(_flag("duo_api_hostname"),),
+        addresses=(_address("duo_api_hostname", required=True),),
         fixed_argv=(
             "--duo-api-key-env-var=CARTOGRAPHY_DUO_API_KEY",
             "--duo-api-secret-env-var=CARTOGRAPHY_DUO_API_SECRET",
@@ -530,7 +577,8 @@ MODULE_REGISTRY: dict[str, CartographyModuleSpec] = {
     ),
     "workday": _module(
         "workday",
-        flags=(_flag("workday_api_url"), _flag("workday_api_login")),
+        addresses=(_address("workday_api_url", required=True),),
+        flags=(_flag("workday_api_login", pattern=ANY_VALUE),),
         fixed_argv=("--workday-api-password-env-var=CARTOGRAPHY_WORKDAY_API_PASSWORD",),
         required_env=("CARTOGRAPHY_WORKDAY_API_PASSWORD",),
     ),
@@ -551,13 +599,15 @@ MODULE_REGISTRY: dict[str, CartographyModuleSpec] = {
     ),
     "sentry": _module(
         "sentry",
-        flags=(_flag("sentry_org"), _flag("sentry_host", default="https://sentry.io")),
+        addresses=(_address("sentry_host", default="https://sentry.io"),),
+        flags=(_flag("sentry_org"),),
         fixed_argv=("--sentry-token-env-var=CARTOGRAPHY_SENTRY_TOKEN",),
         required_env=("CARTOGRAPHY_SENTRY_TOKEN",),
     ),
     "snipeit": _module(
         "snipeit",
-        flags=(_flag("snipeit_base_uri"), _flag("snipeit_tenant_id")),
+        addresses=(_address("snipeit_base_uri", required=True),),
+        flags=(_flag("snipeit_tenant_id"),),
         fixed_argv=("--snipeit-token-env-var=CARTOGRAPHY_SNIPEIT_TOKEN",),
         required_env=("CARTOGRAPHY_SNIPEIT_TOKEN",),
     ),
@@ -568,10 +618,8 @@ MODULE_REGISTRY: dict[str, CartographyModuleSpec] = {
     ),
     "tailscale": _module(
         "tailscale",
-        flags=(
-            _flag("tailscale_org"),
-            _flag("tailscale_base_url", default="https://api.tailscale.com/api/v2"),
-        ),
+        addresses=(_address("tailscale_base_url", default="https://api.tailscale.com/api/v2"),),
+        flags=(_flag("tailscale_org", pattern=ANY_VALUE),),
         fixed_argv=(
             "--tailscale-token-env-var=CARTOGRAPHY_TAILSCALE_TOKEN",
             "--tailscale-oauth-client-id-env-var=CARTOGRAPHY_TAILSCALE_OAUTH_CLIENT_ID",
@@ -585,7 +633,8 @@ MODULE_REGISTRY: dict[str, CartographyModuleSpec] = {
     ),
     "jamf": _module(
         "jamf",
-        flags=(_flag("jamf_base_uri"), _flag("jamf_user")),
+        addresses=(_address("jamf_base_uri", required=True),),
+        flags=(_flag("jamf_user", pattern=ANY_VALUE),),
         fixed_argv=("--jamf-password-env-var=CARTOGRAPHY_JAMF_PASSWORD",),
         required_env=("CARTOGRAPHY_JAMF_PASSWORD",),
     ),
@@ -604,23 +653,23 @@ MODULE_REGISTRY: dict[str, CartographyModuleSpec] = {
     "aibom": _module("aibom", fixed_argv=("--aibom-source=/etc/cartography/reports/aibom",)),
     "ubuntu": _module(
         "ubuntu",
-        flags=(_flag("ubuntu_security_api_url"),),
+        addresses=(_address("ubuntu_security_api_url"),),
         fixed_argv=("--ubuntu-security-enabled",),
     ),
     "sentinelone": _module(
         "sentinelone",
+        addresses=(_address("sentinelone_api_url", required=True),),
         flags=(
             _flag("sentinelone_account_ids"),
             _flag("sentinelone_site_ids"),
-            _flag("sentinelone_api_url"),
         ),
         fixed_argv=("--sentinelone-api-token-env-var=CARTOGRAPHY_SENTINELONE_API_TOKEN",),
         required_env=("CARTOGRAPHY_SENTINELONE_API_TOKEN",),
     ),
     "tenable": _module(
         "tenable",
+        addresses=(_address("tenable_url"),),
         flags=(
-            _flag("tenable_url"),
             _flag("tenable_tenant_id"),
             _flag("tenable_findings_lookback_days", type=NUMBER, default=180, min_value=1),
         ),
@@ -645,11 +694,11 @@ MODULE_REGISTRY: dict[str, CartographyModuleSpec] = {
     ),
     "spacelift": _module(
         "spacelift",
+        addresses=(_address("spacelift_api_endpoint", required=True),),
         flags=(
-            _flag("spacelift_api_endpoint"),
-            _flag("spacelift_ec2_ownership_aws_profile"),
+            _flag("spacelift_ec2_ownership_aws_profile", pattern=ANY_VALUE),
             _flag("spacelift_ec2_ownership_s3_bucket"),
-            _flag("spacelift_ec2_ownership_s3_prefix"),
+            _flag("spacelift_ec2_ownership_s3_prefix", pattern=ANY_VALUE),
         ),
         fixed_argv=(
             "--spacelift-api-token-env-var=CARTOGRAPHY_SPACELIFT_API_TOKEN",
@@ -672,9 +721,9 @@ MODULE_REGISTRY: dict[str, CartographyModuleSpec] = {
     ),
     "subimage": _module(
         "subimage",
-        flags=(
-            _flag("subimage_tenant_url"),
-            _flag("subimage_authkit_url", default="https://auth.subimage.io"),
+        addresses=(
+            _address("subimage_tenant_url", required=True),
+            _address("subimage_authkit_url", default="https://auth.subimage.io"),
         ),
         fixed_argv=(
             "--subimage-client-id-env-var=CARTOGRAPHY_SUBIMAGE_CLIENT_ID",
@@ -684,16 +733,15 @@ MODULE_REGISTRY: dict[str, CartographyModuleSpec] = {
     ),
     "vercel": _module(
         "vercel",
-        flags=(_flag("vercel_team_id"), _flag("vercel_base_url", default="https://api.vercel.com")),
+        addresses=(_address("vercel_base_url", default="https://api.vercel.com"),),
+        flags=(_flag("vercel_team_id"),),
         fixed_argv=("--vercel-token-env-var=CARTOGRAPHY_VERCEL_TOKEN",),
         required_env=("CARTOGRAPHY_VERCEL_TOKEN",),
     ),
     "circleci": _module(
         "circleci",
-        flags=(
-            _flag("circleci_base_url", default="https://circleci.com/api/v2"),
-            _flag("circleci_project_slugs"),
-        ),
+        addresses=(_address("circleci_base_url", default="https://circleci.com/api/v2"),),
+        flags=(_flag("circleci_project_slugs", pattern=ANY_VALUE),),
         fixed_argv=("--circleci-token-env-var=CARTOGRAPHY_CIRCLECI_TOKEN",),
         required_env=("CARTOGRAPHY_CIRCLECI_TOKEN",),
     ),
@@ -721,7 +769,7 @@ MODULE_REGISTRY: dict[str, CartographyModuleSpec] = {
     ),
     "huntress": _module(
         "huntress",
-        flags=(_flag("huntress_base_uri"),),
+        addresses=(_address("huntress_base_uri"),),
         fixed_argv=(
             "--huntress-api-key-env-var=CARTOGRAPHY_HUNTRESS_API_KEY",
             "--huntress-api-secret-env-var=CARTOGRAPHY_HUNTRESS_API_SECRET",
@@ -730,22 +778,25 @@ MODULE_REGISTRY: dict[str, CartographyModuleSpec] = {
     ),
     "miradore": _module(
         "miradore",
-        flags=(_flag("miradore_base_uri"), _flag("miradore_site_name")),
+        addresses=(_address("miradore_base_uri"),),
+        flags=(_flag("miradore_site_name"),),
         fixed_argv=("--miradore-api-key-env-var=CARTOGRAPHY_MIRADORE_API_KEY",),
         required_env=("CARTOGRAPHY_MIRADORE_API_KEY",),
     ),
     "opsgenie": _module(
         "opsgenie",
-        flags=(
-            _flag("opsgenie_api_url", default="https://api.opsgenie.com"),
-            _flag("opsgenie_request_timeout", type=NUMBER, default=60, min_value=1),
-        ),
+        addresses=(_address("opsgenie_api_url", default="https://api.opsgenie.com"),),
+        flags=(_flag("opsgenie_request_timeout", type=NUMBER, default=60, min_value=1),),
         fixed_argv=("--opsgenie-api-key-env-var=CARTOGRAPHY_OPSGENIE_API_KEY",),
         required_env=("CARTOGRAPHY_OPSGENIE_API_KEY",),
     ),
     "jira": _module(
         "jira",
-        flags=(_flag("jira_cloud_id"), _flag("jira_email"), _flag("jira_site_url")),
+        addresses=(_address("jira_site_url"),),
+        flags=(
+            _flag("jira_cloud_id"),
+            _flag("jira_email", pattern=ANY_VALUE),
+        ),
         fixed_argv=("--jira-api-token-env-var=CARTOGRAPHY_JIRA_API_TOKEN",),
         required_env=("CARTOGRAPHY_JIRA_API_TOKEN",),
     ),
@@ -763,11 +814,11 @@ MODULE_REGISTRY: dict[str, CartographyModuleSpec] = {
     ),
     "langsmith": _module(
         "langsmith",
-        flags=(
-            _flag("langsmith_api_url", default="https://api.smith.langchain.com"),
-            _flag("langsmith_host_api_url", default="https://api.host.langchain.com"),
-            _flag("langsmith_org_id"),
+        addresses=(
+            _address("langsmith_api_url", default="https://api.smith.langchain.com"),
+            _address("langsmith_host_api_url", default="https://api.host.langchain.com"),
         ),
+        flags=(_flag("langsmith_org_id"),),
         fixed_argv=("--langsmith-pat-env-var=CARTOGRAPHY_LANGSMITH_PAT",),
         required_env=("CARTOGRAPHY_LANGSMITH_PAT",),
     ),
@@ -778,15 +829,17 @@ MODULE_REGISTRY: dict[str, CartographyModuleSpec] = {
     ),
     "sentra": _module(
         "sentra",
-        flags=(_flag("sentra_api_url"),),
+        addresses=(_address("sentra_api_url"),),
         fixed_argv=("--sentra-api-key-env-var=CARTOGRAPHY_SENTRA_API_KEY",),
         required_env=("CARTOGRAPHY_SENTRA_API_KEY",),
     ),
     "wiz": _module(
         "wiz",
+        addresses=(
+            _address("wiz_graphql_url", required=True),
+            _address("wiz_auth_url", default="https://auth.app.wiz.io/oauth/token"),
+        ),
         flags=(
-            _flag("wiz_graphql_url"),
-            _flag("wiz_auth_url", default="https://auth.app.wiz.io/oauth/token"),
             _flag("wiz_tenant_id"),
             _flag("wiz_project_ids", pattern=_ID_LIST),
             _flag(
@@ -804,43 +857,35 @@ MODULE_REGISTRY: dict[str, CartographyModuleSpec] = {
     ),
     "orca": _module(
         "orca",
-        flags=(_flag("orca_api_endpoint"),),
+        addresses=(_address("orca_api_endpoint", required=True),),
         fixed_argv=("--orca-api-token-env-var=CARTOGRAPHY_ORCA_API_TOKEN",),
         required_env=("CARTOGRAPHY_ORCA_API_TOKEN",),
     ),
     "supabase": _module(
         "supabase",
-        flags=(
-            _flag("supabase_organizations", pattern=_ID_LIST),
-            _flag("supabase_base_url", default="https://api.supabase.com"),
-        ),
+        addresses=(_address("supabase_base_url", default="https://api.supabase.com"),),
+        flags=(_flag("supabase_organizations", pattern=_ID_LIST),),
         fixed_argv=("--supabase-access-token-env-var=CARTOGRAPHY_SUPABASE_ACCESS_TOKEN",),
         required_env=("CARTOGRAPHY_SUPABASE_ACCESS_TOKEN",),
     ),
     "neon": _module(
         "neon",
-        flags=(
-            _flag("neon_org_ids", pattern=_ID_LIST),
-            _flag("neon_base_url", default="https://console.neon.tech/api/v2"),
-        ),
+        addresses=(_address("neon_base_url", default="https://console.neon.tech/api/v2"),),
+        flags=(_flag("neon_org_ids", pattern=_ID_LIST),),
         fixed_argv=("--neon-api-key-env-var=CARTOGRAPHY_NEON_API_KEY",),
         required_env=("CARTOGRAPHY_NEON_API_KEY",),
     ),
     "railway": _module(
         "railway",
-        flags=(
-            _flag("railway_workspace_id"),
-            _flag("railway_base_url", default="https://backboard.railway.com/graphql/v2"),
-        ),
+        addresses=(_address("railway_base_url", default="https://backboard.railway.com/graphql/v2"),),
+        flags=(_flag("railway_workspace_id"),),
         fixed_argv=("--railway-token-env-var=CARTOGRAPHY_RAILWAY_TOKEN",),
         required_env=("CARTOGRAPHY_RAILWAY_TOKEN",),
     ),
     "netlify": _module(
         "netlify",
-        flags=(
-            _flag("netlify_account_slug"),
-            _flag("netlify_base_url", default="https://api.netlify.com/api/v1"),
-        ),
+        addresses=(_address("netlify_base_url", default="https://api.netlify.com/api/v1"),),
+        flags=(_flag("netlify_account_slug"),),
         fixed_argv=("--netlify-token-env-var=CARTOGRAPHY_NETLIFY_TOKEN",),
         required_env=("CARTOGRAPHY_NETLIFY_TOKEN",),
     ),
@@ -853,11 +898,11 @@ MODULE_REGISTRY: dict[str, CartographyModuleSpec] = {
     "snowflake": _module(
         "snowflake",
         flags=(
-            _flag("snowflake_account"),
-            _flag("snowflake_user"),
-            _flag("snowflake_role"),
-            _flag("snowflake_warehouse"),
-            _flag("snowflake_databases"),
+            _flag("snowflake_account", pattern=r"[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)?"),
+            _flag("snowflake_user", pattern=ANY_VALUE),
+            _flag("snowflake_role", pattern=ANY_VALUE),
+            _flag("snowflake_warehouse", pattern=ANY_VALUE),
+            _flag("snowflake_databases", pattern=ANY_VALUE),
         ),
         fixed_argv=(
             "--snowflake-pat-env-var=CARTOGRAPHY_SNOWFLAKE_PAT",
@@ -872,7 +917,7 @@ MODULE_REGISTRY: dict[str, CartographyModuleSpec] = {
     ),
     "zendesk": _module(
         "zendesk",
-        flags=(_flag("zendesk_subdomain"),),
+        flags=(_flag("zendesk_subdomain", pattern=r"[A-Za-z0-9-]+"),),
         fixed_argv=("--zendesk-oauth-token-env-var=CARTOGRAPHY_ZENDESK_OAUTH_TOKEN",),
         required_env=("CARTOGRAPHY_ZENDESK_OAUTH_TOKEN",),
     ),
@@ -932,7 +977,7 @@ def _validate_flag_value(spec: FlagSpec, value: object) -> str | None:
         return f"param '{spec.name}' contains characters outside the allowed set"
     if spec.type == ENUM and value not in spec.choices:
         return f"param '{spec.name}' must be one of {sorted(spec.choices)}"
-    if spec.type == STRING and spec.pattern is not None and not re.fullmatch(spec.pattern, value):
+    if spec.type == STRING and not re.fullmatch(spec.pattern or DEFAULT_STRING_PATTERN, value):
         return f"param '{spec.name}' does not match the allowed pattern"
     return None
 
@@ -944,8 +989,15 @@ def validate_module_params(module: str, params: dict[str, object]) -> list[str]:
         return [f"unknown cartography module '{module}' (known: {sorted(MODULE_REGISTRY)})"]
     errors: list[str] = []
     flags_by_name = {flag.name: flag for flag in spec.flags}
+    addresses = {address.name: address for address in spec.addresses}
     for name, value in params.items():
         flag = flags_by_name.get(name)
+        if name in addresses:
+            errors.append(
+                f"module '{module}': '{name}' is a setting of the cartography worker, not a param;"
+                f" set {addresses[name].env} there and remove it here"
+            )
+            continue
         if flag is None:
             allowed = sorted(flags_by_name) if flags_by_name else "none"
             errors.append(f"module '{module}' does not allow param '{name}' (allowed: {allowed})")
@@ -1002,6 +1054,23 @@ def build_module_argv(module: str, params: dict[str, object]) -> list[str]:
     return argv
 
 
+def module_address_argv(module: str, environ: Mapping[str, str]) -> list[str]:
+    """The argv naming the services of one module, from the worker's environment.
+
+    A required address that is not set is left out: ``module_env`` lists it as a
+    required variable. Raises ``ValueError`` for one that is not usable.
+    """
+    argv: list[str] = []
+    for address in MODULE_REGISTRY[module].addresses:
+        value = environ.get(address.env) or address.default
+        if value is None:
+            continue
+        if not _VALUE_RE.fullmatch(value):
+            raise ValueError(f"{address.env} contains characters outside the allowed set")
+        argv.append(f"{address.flag}={value}")
+    return argv
+
+
 def module_env(module: str, params: dict[str, object]) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """Return the ``(required, optional)`` worker env vars of one module run.
 
@@ -1013,6 +1082,7 @@ def module_env(module: str, params: dict[str, object]) -> tuple[tuple[str, ...],
     emitted = _emitted_flags(spec, params)
     replaced = _replaced_env(emitted)
     required = [name for name in spec.required_env if name not in replaced]
+    required.extend(address.env for address in spec.addresses if address.required)
     for flag, _ in emitted:
         required.extend(name for name in flag.requires_env if name not in required)
     optional = [name for name in spec.optional_env if name not in replaced and name not in required]

@@ -12,7 +12,10 @@ from seizu_cartography_worker_plugin.registry import (
     ALWAYS_ENABLED_MODULES,
     CARTOGRAPHY_VERSION,
     MODULE_REGISTRY,
+    FlagSpec,
+    _validate_flag_value,
     build_module_argv,
+    module_address_argv,
     module_env,
     parse_enabled_modules,
     validate_module_params,
@@ -43,7 +46,6 @@ def test_cve_argv_contains_selected_modules_and_fixed_flags() -> None:
         "--selected-modules=cve",
         "--cve-enabled",
         "--cve-api-key-env-var=CARTOGRAPHY_NIST_NVD_TOKEN",
-        "--nist-cve-url=https://services.nvd.nist.gov/rest/json/cves/2.0/",
     ]
 
 
@@ -228,6 +230,65 @@ def test_gke_clusters_repeat_one_flag_per_cluster() -> None:
 )
 def test_numeric_bounds_match_the_cli(module: str, param: str, value: int) -> None:
     assert validate_module_params(module, {param: value})
+
+
+def test_addresses_come_from_the_worker_and_never_from_params() -> None:
+    assert module_address_argv("wiz", {"CARTOGRAPHY_WIZ_GRAPHQL_URL": "https://api.eu1.app.wiz.io/graphql"}) == [
+        "--wiz-graphql-url=https://api.eu1.app.wiz.io/graphql",
+        "--wiz-auth-url=https://auth.app.wiz.io/oauth/token",
+    ]
+    # Set but empty, as compose passes an unset variable, means the default.
+    assert module_address_argv("gitlab", {"CARTOGRAPHY_GITLAB_URL": ""}) == ["--gitlab-url=https://gitlab.com"]
+    assert "CARTOGRAPHY_WIZ_GRAPHQL_URL" in module_env("wiz", {})[0]
+    (error,) = validate_module_params("wiz", {"wiz_auth_url": "https://evil.example"})
+    assert "set CARTOGRAPHY_WIZ_AUTH_URL there" in error
+    with pytest.raises(ValueError, match="CARTOGRAPHY_GITLAB_URL"):
+        module_address_argv("gitlab", {"CARTOGRAPHY_GITLAB_URL": "https://a b"})
+
+
+def test_no_param_names_an_address() -> None:
+    """A name that looks like one belongs in ``addresses``: credentials are sent there."""
+    looks_like_one = re.compile(r"(^|_)(url|uri|host|hostname|endpoint|domain|server|address)$")
+    named = {
+        flag.name
+        for spec in MODULE_REGISTRY.values()
+        for flag in spec.flags
+        if flag.type != "enum" and looks_like_one.search(flag.name)
+    }
+    assert named == set()
+    for spec in MODULE_REGISTRY.values():
+        assert not {flag.name for flag in spec.flags} & {address.name for address in spec.addresses}
+
+
+@pytest.mark.parametrize(
+    ("module", "param", "value"),
+    [
+        ("snowflake", "snowflake_account", "x.a.evil.example/"),
+        ("snowflake", "snowflake_account", "org-account/@evil.example"),
+        ("zendesk", "zendesk_subdomain", "evil.example/"),
+        ("okta", "okta_org_id", "evil.example/"),
+    ],
+)
+def test_params_built_into_a_hostname_cannot_change_the_host(module: str, param: str, value: str) -> None:
+    assert validate_module_params(module, {param: value})
+
+
+def test_a_param_without_a_pattern_cannot_hold_url_characters() -> None:
+    flag = FlagSpec(name="new_param", flag="--new-param", type="string")
+    assert _validate_flag_value(flag, "team-a.b_c:1,2") is None
+    for value in ("evil.example/", "a@evil.example", "evil.example#", "evil.example?x", "a\\b"):
+        assert _validate_flag_value(flag, value)
+
+
+def test_every_default_is_a_value_the_form_can_save() -> None:
+    for name, spec in MODULE_REGISTRY.items():
+        defaults: dict[str, object] = {flag.name: flag.default for flag in spec.flags if flag.default is not None}
+        assert validate_module_params(name, defaults) == [], name
+
+
+@pytest.mark.parametrize("account", ["MYORG-ACCOUNT", "MYORG.MY_ACCOUNT"])
+def test_snowflake_account_forms_are_allowed(account: str) -> None:
+    assert validate_module_params("snowflake", {"snowflake_account": account}) == []
 
 
 def test_the_package_the_registry_and_the_checked_image_name_one_release() -> None:

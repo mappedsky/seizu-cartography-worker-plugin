@@ -14,7 +14,7 @@ import json
 from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError
-from reporting.workflow_plugins import ActionConfigFieldDef, WorkflowInputContext
+from reporting.workflow_plugins import ActionConfigFieldDef, WorkflowConfigError, WorkflowInputContext
 
 from seizu_cartography_worker_plugin import settings
 from seizu_cartography_worker_plugin.payloads import CartographyModuleRun, CartographyStage, CartographySyncInput
@@ -137,12 +137,12 @@ def validate_config(action_config: dict[str, Any]) -> str | None:
 def build_input(context: WorkflowInputContext) -> CartographySyncInput:
     """Build the workflow input from a saved config.
 
-    Raises ``ValueError`` when it is no longer valid, for example after an operator
+    Raises ``WorkflowConfigError`` when it is no longer valid, for example after an operator
     narrowed CARTOGRAPHY_ENABLED_MODULES.
     """
     runs, errors = _parse_module_runs(context.action_config)
     if errors:
-        raise ValueError("; ".join(errors))
+        raise WorkflowConfigError("; ".join(errors))
     timeout_minutes = context.action_config.get("timeout_minutes")
     if isinstance(timeout_minutes, (int, float)) and not isinstance(timeout_minutes, bool) and timeout_minutes >= 1:
         timeout_seconds = int(timeout_minutes) * 60
@@ -163,6 +163,16 @@ def build_input(context: WorkflowInputContext) -> CartographySyncInput:
     )
 
 
+def _without_default_addresses(run: Any) -> Any:
+    params = run.get("params") if isinstance(run, dict) else None
+    spec = MODULE_REGISTRY.get(str(run.get("module"))) if isinstance(run, dict) else None
+    if spec is None or not isinstance(params, dict):
+        return run
+    defaults = {address.name: address.default for address in spec.addresses if address.default is not None}
+    kept = {name: value for name, value in params.items() if name not in defaults or value != defaults[name]}
+    return {**run, "params": kept}
+
+
 def migrate_parameters(parameters: dict[str, Any]) -> dict[str, Any]:
     """Convert a superseded cartography config (modules/pipeline) to module_runs.
 
@@ -171,9 +181,16 @@ def migrate_parameters(parameters: dict[str, Any]) -> dict[str, Any]:
     within-stage parallelism is conservatively flattened to sequential order —
     parallelism now belongs to top-level workflow stages. Unparseable configs
     are returned untouched; validation and dispatch report them clearly.
+
+    Service addresses were params once, and the form saved their defaults. A
+    default is dropped; any other is left for validation to refuse, since the
+    worker would otherwise send the credentials somewhere else.
     """
     if "module_runs" in parameters:
-        return parameters
+        stored = parameters["module_runs"]
+        if not isinstance(stored, list):
+            return parameters
+        return {**parameters, "module_runs": [_without_default_addresses(run) for run in stored]}
     modules = parameters.get("modules")
     pipeline = parameters.get("pipeline")
     runs: list[dict[str, Any]] | None = None
@@ -193,7 +210,7 @@ def migrate_parameters(parameters: dict[str, Any]) -> dict[str, Any]:
     migrated = {key: value for key, value in parameters.items() if key not in ("modules", "pipeline")}
     migrated["module_runs"] = [
         {"module": "create-indexes", "params": {}},
-        *runs,
+        *(_without_default_addresses(run) for run in runs),
         {"module": "analysis", "params": {}},
     ]
     return migrated

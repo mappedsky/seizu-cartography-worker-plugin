@@ -23,11 +23,17 @@ from seizu_cartography_worker_plugin.registry import (
     CARTOGRAPHY_VERSION,
     MODULE_REGISTRY,
     build_module_argv,
+    module_address_argv,
     module_env,
 )
 
 # Flags the activity itself emits around the registry argv.
 _BASE_FLAGS = ("--selected-modules", "--neo4j-uri", "--neo4j-user", "--neo4j-password-env-var")
+
+_REVIEW_HINT = (
+    "Review each new option before adding it: one that decides where credentials are sent is an address,"
+    " not a param. Follow 'Adding a module or param' in seizu-cartography-worker-plugin's AGENTS.md."
+)
 
 _DISCOVERY_SCRIPT = r"""
 import importlib.metadata
@@ -102,6 +108,7 @@ def module_registry_flags() -> dict[str, set[str]]:
     result: dict[str, set[str]] = {}
     for module, spec in MODULE_REGISTRY.items():
         flags = {flag.flag for flag in spec.flags}
+        flags.update(address.flag for address in spec.addresses)
         flags.update(token.split("=", 1)[0] for token in spec.fixed_argv)
         flags.update(token.split("=", 1)[0] for flag in spec.flags for token in flag.with_argv)
         result[module] = flags
@@ -148,10 +155,15 @@ def parse_cases() -> list[dict[str, object]]:
     for module, spec in MODULE_REGISTRY.items():
         required, optional = module_env(module, {})
         mappings = dict(spec.env_mappings)
+        addresses = {address.env: "https://placeholder.invalid" for address in spec.addresses if address.required}
         cases.append(
             {
                 "module": module,
-                "argv": ["--neo4j-uri=bolt://localhost:7687", *build_module_argv(module, {})],
+                "argv": [
+                    "--neo4j-uri=bolt://localhost:7687",
+                    *build_module_argv(module, {}),
+                    *module_address_argv(module, addresses),
+                ],
                 "env": {mappings.get(name, name): "placeholder" for name in (*required, *optional)},
             }
         )
@@ -179,6 +191,7 @@ def main() -> int:
             f"missing={sorted(set(upstream) - set(registered))}, "
             f"extra={sorted(set(registered) - set(upstream))}"
         )
+        print(_REVIEW_HINT)
         return 1
     mismatches = {
         module: {
@@ -190,6 +203,7 @@ def main() -> int:
     }
     if mismatches:
         print(f"FAIL: registry options differ from Cartography {CARTOGRAPHY_VERSION}: {mismatches}")
+        print(_REVIEW_HINT)
         return 1
     failures = _parse_failures(interpreter)
     if failures:

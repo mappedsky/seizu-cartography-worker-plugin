@@ -25,12 +25,13 @@ mypy read. `docs/modules.md` is generated from the registry.
 - **The shared modules use the standard library only** and import nothing from
   Seizu. The worker imports them by name: renaming one, or a function in it, breaks
   the worker.
-- **The worker runs only its own version's payloads**, so a module, param or default
-  can change between versions without compatibility code. Any change to them needs a
-  new version. The worker has to read a payload to refuse it, so `plugin_version`
-  never moves. Checks in Seizu are a courtesy.
-- **A param never names** an environment variable, a path, a command or the graph
-  database. Those are `fixed_argv`. Credentials go through cartography's
+- **The worker accepts this version and the older ones it lists.** Changing what a
+  saved sync does (a default, or what a param means) or removing a module or param
+  makes older versions incompatible: say so in the release notes, for the worker's
+  list. `plugin_version` in the payload never moves. Checks in Seizu are a courtesy.
+- **A param never names** an environment variable, a path, a command, the graph
+  database or **where cartography connects**. Workflow authors are not the operator,
+  and must not be able to send the operator's credentials to a server of their own. Credentials go through cartography's
   `--*-env-var` flags with fixed `CARTOGRAPHY_*` names.
 - **Every flag is accounted for:** emitted, or listed in `unsupported_flags` with
   the reason. `make contract` fails otherwise.
@@ -45,6 +46,34 @@ mypy read. `docs/modules.md` is generated from the registry.
   as a dependency.
 - **Workflows** start from `permissions: {}`, grant per job, and check out with
   `persist-credentials: false`. `zizmor` and `actionlint` run in pre-commit.
+
+## Adding a module or param
+
+`make contract` fails when a cartography release adds an option. Before adding it
+to the registry, **read how cartography uses the value**, in
+`cartography/intel/<module>`. Its name and help text are not enough: a harmless
+looking account name can be built into a hostname. Then put it in the first row that
+fits:
+
+| The value | In the registry |
+|---|---|
+| Is a credential, or names the variable holding one | `fixed_argv` with a fixed `CARTOGRAPHY_*` name, and `required_env` or `optional_env` |
+| Is a file or directory | `fixed_argv` with a fixed container path |
+| Decides which server is contacted: a URL, host, domain, endpoint, region host or proxy | `addresses`, with `_address(...)`. Never a param, even for a module without credentials, and even if the default is the vendor's |
+| Is part of a hostname, as in `https://{account}.vendor.com` | A param with a `pattern` of the vendor's own format, and a case in `test_params_built_into_a_hostname_cannot_change_the_host` |
+| Cannot be decided from the code | `unsupported_flags`, with the reason |
+| Is anything else | A param. Without a `pattern` it cannot hold `/`, `@`, `#` or `?`. Use `pattern=ANY_VALUE` only after checking that the value never reaches a hostname |
+
+Then:
+
+- Mark an address `required=True` if cartography skips the module without it: it
+  exits successfully, so the run would look like it worked.
+- If a released param becomes an address, saved workflows still have it.
+  `migrate_parameters` drops it only when it is the default, since dropping another
+  would send credentials to the wrong server.
+- Look again at existing params when an upgrade changes how a module connects.
+- A new variable also goes in the `seizu-cartography-worker` service in Seizu's
+  `docker-compose.yml`, which passes only the variables it lists.
 
 ## Commands
 

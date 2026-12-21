@@ -1,9 +1,8 @@
 """Workflow and activity payloads.
 
 Standard library only: Temporal's workflow sandbox and the worker import this
-module. The worker refuses a run from another version, but still has to read its
-payload to do so, and every payload is durable history: fields are only ever added,
-with defaults. Temporal ignores a field the receiver does not declare.
+module. The two can have different versions of it, and every payload is durable
+history, so fields are only ever added, with defaults. Temporal ignores a field the receiver does not declare.
 """
 
 from dataclasses import dataclass, field
@@ -53,7 +52,8 @@ class CartographySyncInput:
     retry_attempts: int = 2
     # When True, a failed module run skips all remaining stages.
     stop_on_failure: bool = False
-    # The version of this package that built the input. The worker refuses any other.
+    # The version of this package that built the input. The worker accepts its own and
+    # the older ones it lists as compatible.
     plugin_version: str = ""
     # How long an attempt may wait for a worker to pick it up.
     queue_wait_seconds: int = 600

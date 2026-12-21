@@ -23,18 +23,20 @@ every run against it.
 
 A version is the cartography release the plugin is for, with an optional fourth
 number for our own fixes: `0.145.0`, then `0.145.0.1`. The worker image has the same
-versions. **The worker runs only what the same version of the plugin sent, all four
-numbers included.** Each Seizu release names a matching pair.
+versions, and each Seizu release names a matching pair.
 
-Upgrade the two together. Until both are on the new version, a cartography sync
-stops at its next module run, with an error naming both versions. The next scheduled
-run after the upgrade works as usual.
+**Upgrade the worker first, then Seizu.** Each worker accepts its own plugin version
+and the older ones [it lists as
+compatible](https://github.com/mappedsky/seizu-cartography-worker#versions), so syncs
+keep running in between. It refuses any other version, such as a plugin newer than
+itself: the sync fails with an error saying what to upgrade, and the next scheduled
+run after that works as usual.
 
 ## Installing
 
 Seizu's published image and package already include this plugin. To run another
 version, build an image on Seizu's and use it for both the web service and the
-Temporal worker, with the worker image of the same version:
+Temporal worker, after moving the worker to the same version:
 
 ```dockerfile
 FROM ghcr.io/mappedsky/seizu:<version>
@@ -89,8 +91,9 @@ Tests read Seizu's plugin API from the commit in `SEIZU_REF`.
    `registry.py`, and the version in `pyproject.toml`. Run `uv lock`.
 2. Run `make contract`. It lists every module and flag that was added, renamed or
    removed, and has the new CLI parse every module's default command.
-3. Review each one in the registry. A flag that is a credential, a path or an
-   address becomes a fixed argument, never a param.
+3. Review each one, following
+   [Adding a module or param](AGENTS.md#adding-a-module-or-param). An option that is a
+   credential, a path or an address is never a param.
 4. Run `make docs`, merge, and tag `v<version>`.
 5. Release the [worker](https://github.com/mappedsky/seizu-cartography-worker) with the
    same version. A fix here alone needs a worker release too.

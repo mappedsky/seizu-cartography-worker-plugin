@@ -3,9 +3,10 @@
 # Modules
 
 The modules of cartography 0.145.0 a sync can run. Set a module's
-variables and mount its files on the cartography worker's container. **Required** variables must be set, or its
-runs fail with an error naming them; a param listed with variables needs them
-only when it is used.
+variables and mount its files on the cartography worker's container. **Required**
+variables must be set, or its runs fail with an error naming them; a param listed
+with variables needs them only when it is used. **Addresses** say where cartography
+sends the module's credentials, so they are worker variables too and not params.
 
 ## `aibom`
 
@@ -18,7 +19,8 @@ Cartography aibom intelligence module.
 Cartography airbyte intelligence module.
 
 - **Required:** `CARTOGRAPHY_AIRBYTE_CLIENT_SECRET`
-- **Params:** `airbyte_client_id`, `airbyte_api_url`
+- **Addresses:** `CARTOGRAPHY_AIRBYTE_API_URL` (default `https://api.airbyte.com/v1`)
+- **Params:** `airbyte_client_id`
 
 ## `analysis`
 
@@ -60,7 +62,8 @@ Cartography bbot intelligence module.
 Cartography bigfix intelligence module.
 
 - **Required:** `CARTOGRAPHY_BIGFIX_PASSWORD`
-- **Params:** `bigfix_username`, `bigfix_root_url`
+- **Addresses:** `CARTOGRAPHY_BIGFIX_ROOT_URL` (required)
+- **Params:** `bigfix_username`
 
 ## `bitbucket`
 
@@ -74,7 +77,8 @@ Cartography bitbucket intelligence module.
 Cartography circleci intelligence module.
 
 - **Required:** `CARTOGRAPHY_CIRCLECI_TOKEN`
-- **Params:** `circleci_base_url`, `circleci_project_slugs`
+- **Addresses:** `CARTOGRAPHY_CIRCLECI_BASE_URL` (default `https://circleci.com/api/v2`)
+- **Params:** `circleci_project_slugs`
 
 ## `cloudflare`
 
@@ -91,14 +95,14 @@ Creates Cartography's Neo4j indexes; run before ingestion modules.
 Cartography crowdstrike intelligence module.
 
 - **Required:** `CARTOGRAPHY_CROWDSTRIKE_CLIENT_ID`, `CARTOGRAPHY_CROWDSTRIKE_CLIENT_SECRET`
-- **Params:** `crowdstrike_api_url`
+- **Addresses:** `CARTOGRAPHY_CROWDSTRIKE_API_URL`
 
 ## `cve`
 
 NIST NVD CVE feed.
 
+- **Addresses:** `CARTOGRAPHY_NIST_CVE_URL` (default `https://services.nvd.nist.gov/rest/json/cves/2.0/`)
 - **Optional:** `CARTOGRAPHY_NIST_NVD_TOKEN`
-- **Params:** `nist_cve_url`
 
 ## `cve_metadata`
 
@@ -111,8 +115,9 @@ CVE metadata enrichment from NVD and EPSS; run after CVE-producing modules.
 
 Cartography databricks intelligence module.
 
+- **Addresses:** `CARTOGRAPHY_DATABRICKS_WORKSPACE_URL` (required), `CARTOGRAPHY_DATABRICKS_ACCOUNT_HOST` (default `https://accounts.cloud.databricks.com`)
 - **Optional:** `CARTOGRAPHY_DATABRICKS_TOKEN`, `CARTOGRAPHY_DATABRICKS_CLIENT_SECRET`, `CARTOGRAPHY_DATABRICKS_ACCOUNT_CLIENT_SECRET`, `CARTOGRAPHY_DATABRICKS_AZURE_CLIENT_SECRET`
-- **Params:** `databricks_workspace_url`, `databricks_client_id`, `databricks_account_id`, `databricks_account_host`, `databricks_account_client_id`, `databricks_azure_tenant_id`, `databricks_azure_client_id`
+- **Params:** `databricks_client_id`, `databricks_account_id`, `databricks_account_client_id`, `databricks_azure_tenant_id`, `databricks_azure_client_id`
 
 ## `digitalocean`
 
@@ -131,7 +136,7 @@ Cartography docker scout intelligence module.
 Cartography duo intelligence module.
 
 - **Required:** `CARTOGRAPHY_DUO_API_KEY`, `CARTOGRAPHY_DUO_API_SECRET`
-- **Params:** `duo_api_hostname`
+- **Addresses:** `CARTOGRAPHY_DUO_API_HOSTNAME` (required)
 
 ## `gcp`
 
@@ -153,7 +158,8 @@ Cartography github intelligence module.
 Cartography gitlab intelligence module.
 
 - **Required:** `CARTOGRAPHY_GITLAB_TOKEN`
-- **Params:** `gitlab_url`, `gitlab_organization_id`, `gitlab_commits_since_days`
+- **Addresses:** `CARTOGRAPHY_GITLAB_URL` (default `https://gitlab.com`)
+- **Params:** `gitlab_organization_id`, `gitlab_commits_since_days`
 
 ## `googleworkspace`
 
@@ -174,21 +180,23 @@ Cartography gsuite intelligence module.
 Cartography huntress intelligence module.
 
 - **Required:** `CARTOGRAPHY_HUNTRESS_API_KEY`, `CARTOGRAPHY_HUNTRESS_API_SECRET`
-- **Params:** `huntress_base_uri`
+- **Addresses:** `CARTOGRAPHY_HUNTRESS_BASE_URI`
 
 ## `jamf`
 
 Cartography jamf intelligence module.
 
 - **Required:** `CARTOGRAPHY_JAMF_PASSWORD`
-- **Params:** `jamf_base_uri`, `jamf_user`
+- **Addresses:** `CARTOGRAPHY_JAMF_BASE_URI` (required)
+- **Params:** `jamf_user`
 
 ## `jira`
 
 Cartography jira intelligence module.
 
 - **Required:** `CARTOGRAPHY_JIRA_API_TOKEN`
-- **Params:** `jira_cloud_id`, `jira_email`, `jira_site_url`
+- **Addresses:** `CARTOGRAPHY_JIRA_SITE_URL`
+- **Params:** `jira_cloud_id`, `jira_email`
 
 ## `jumpcloud`
 
@@ -202,14 +210,16 @@ Cartography jumpcloud intelligence module.
 Cartography kandji intelligence module.
 
 - **Required:** `CARTOGRAPHY_KANDJI_TOKEN`
-- **Params:** `kandji_base_uri`, `kandji_tenant_id`
+- **Addresses:** `CARTOGRAPHY_KANDJI_BASE_URI` (required)
+- **Params:** `kandji_tenant_id`
 
 ## `keycloak`
 
 Cartography keycloak intelligence module.
 
 - **Required:** `CARTOGRAPHY_KEYCLOAK_CLIENT_SECRET`
-- **Params:** `keycloak_client_id`, `keycloak_url`, `keycloak_realm`
+- **Addresses:** `CARTOGRAPHY_KEYCLOAK_URL` (required)
+- **Params:** `keycloak_client_id`, `keycloak_realm`
 
 ## `kubernetes`
 
@@ -224,7 +234,8 @@ Cartography kubernetes intelligence module.
 Cartography langsmith intelligence module.
 
 - **Required:** `CARTOGRAPHY_LANGSMITH_PAT`
-- **Params:** `langsmith_api_url`, `langsmith_host_api_url`, `langsmith_org_id`
+- **Addresses:** `CARTOGRAPHY_LANGSMITH_API_URL` (default `https://api.smith.langchain.com`), `CARTOGRAPHY_LANGSMITH_HOST_API_URL` (default `https://api.host.langchain.com`)
+- **Params:** `langsmith_org_id`
 
 ## `lastpass`
 
@@ -244,7 +255,8 @@ Cartography microsoft intelligence module.
 Cartography miradore intelligence module.
 
 - **Required:** `CARTOGRAPHY_MIRADORE_API_KEY`
-- **Params:** `miradore_base_uri`, `miradore_site_name`
+- **Addresses:** `CARTOGRAPHY_MIRADORE_BASE_URI`
+- **Params:** `miradore_site_name`
 
 ## `modal`
 
@@ -258,14 +270,16 @@ Cartography modal intelligence module.
 Cartography neon intelligence module.
 
 - **Required:** `CARTOGRAPHY_NEON_API_KEY`
-- **Params:** `neon_org_ids`, `neon_base_url`
+- **Addresses:** `CARTOGRAPHY_NEON_BASE_URL` (default `https://console.neon.tech/api/v2`)
+- **Params:** `neon_org_ids`
 
 ## `netlify`
 
 Cartography netlify intelligence module.
 
 - **Required:** `CARTOGRAPHY_NETLIFY_TOKEN`
-- **Params:** `netlify_account_slug`, `netlify_base_url`
+- **Addresses:** `CARTOGRAPHY_NETLIFY_BASE_URL` (default `https://api.netlify.com/api/v1`)
+- **Params:** `netlify_account_slug`
 
 ## `notion`
 
@@ -285,7 +299,8 @@ Cartography oci intelligence module.
 Cartography okta intelligence module.
 
 - **Required:** `CARTOGRAPHY_OKTA_API_KEY`
-- **Params:** `okta_org_id`, `okta_base_domain`, `okta_saml_role_regex`, `okta_client_id` (needs `CARTOGRAPHY_OKTA_PRIVATE_KEY`), `okta_private_key_id`, `okta_scopes`, `okta_disable_dpop`
+- **Addresses:** `CARTOGRAPHY_OKTA_BASE_DOMAIN` (default `okta.com`)
+- **Params:** `okta_org_id`, `okta_saml_role_regex`, `okta_client_id` (needs `CARTOGRAPHY_OKTA_PRIVATE_KEY`), `okta_private_key_id`, `okta_scopes`, `okta_disable_dpop`
 
 ## `onepassword`
 
@@ -311,14 +326,15 @@ Cartography openai intelligence module.
 Cartography opsgenie intelligence module.
 
 - **Required:** `CARTOGRAPHY_OPSGENIE_API_KEY`
-- **Params:** `opsgenie_api_url`, `opsgenie_request_timeout`
+- **Addresses:** `CARTOGRAPHY_OPSGENIE_API_URL` (default `https://api.opsgenie.com`)
+- **Params:** `opsgenie_request_timeout`
 
 ## `orca`
 
 Cartography orca intelligence module.
 
 - **Required:** `CARTOGRAPHY_ORCA_API_TOKEN`
-- **Params:** `orca_api_endpoint`
+- **Addresses:** `CARTOGRAPHY_ORCA_API_ENDPOINT` (required)
 
 ## `pagerduty`
 
@@ -332,14 +348,16 @@ Cartography pagerduty intelligence module.
 Cartography railway intelligence module.
 
 - **Required:** `CARTOGRAPHY_RAILWAY_TOKEN`
-- **Params:** `railway_workspace_id`, `railway_base_url`
+- **Addresses:** `CARTOGRAPHY_RAILWAY_BASE_URL` (default `https://backboard.railway.com/graphql/v2`)
+- **Params:** `railway_workspace_id`
 
 ## `salesforce`
 
 Cartography salesforce intelligence module.
 
+- **Addresses:** `CARTOGRAPHY_SALESFORCE_LOGIN_URL` (default `https://login.salesforce.com`)
 - **Optional:** `CARTOGRAPHY_SALESFORCE_CLIENT_SECRET`, `CARTOGRAPHY_SALESFORCE_PRIVATE_KEY`
-- **Params:** `salesforce_login_url`, `salesforce_client_id`, `salesforce_username`
+- **Params:** `salesforce_client_id`, `salesforce_username`
 
 ## `scaleway`
 
@@ -361,21 +379,23 @@ Cartography semgrep intelligence module.
 Cartography sentinelone intelligence module.
 
 - **Required:** `CARTOGRAPHY_SENTINELONE_API_TOKEN`
-- **Params:** `sentinelone_account_ids`, `sentinelone_site_ids`, `sentinelone_api_url`
+- **Addresses:** `CARTOGRAPHY_SENTINELONE_API_URL` (required)
+- **Params:** `sentinelone_account_ids`, `sentinelone_site_ids`
 
 ## `sentra`
 
 Cartography sentra intelligence module.
 
 - **Required:** `CARTOGRAPHY_SENTRA_API_KEY`
-- **Params:** `sentra_api_url`
+- **Addresses:** `CARTOGRAPHY_SENTRA_API_URL`
 
 ## `sentry`
 
 Cartography sentry intelligence module.
 
 - **Required:** `CARTOGRAPHY_SENTRY_TOKEN`
-- **Params:** `sentry_org`, `sentry_host`
+- **Addresses:** `CARTOGRAPHY_SENTRY_HOST` (default `https://sentry.io`)
+- **Params:** `sentry_org`
 
 ## `slack`
 
@@ -389,7 +409,8 @@ Cartography slack intelligence module.
 Cartography snipeit intelligence module.
 
 - **Required:** `CARTOGRAPHY_SNIPEIT_TOKEN`
-- **Params:** `snipeit_base_uri`, `snipeit_tenant_id`
+- **Addresses:** `CARTOGRAPHY_SNIPEIT_BASE_URI` (required)
+- **Params:** `snipeit_tenant_id`
 
 ## `snowflake`
 
@@ -408,22 +429,24 @@ Cartography socketdev intelligence module.
 
 Cartography spacelift intelligence module.
 
+- **Addresses:** `CARTOGRAPHY_SPACELIFT_API_ENDPOINT` (required)
 - **Optional:** `CARTOGRAPHY_SPACELIFT_API_TOKEN`, `CARTOGRAPHY_SPACELIFT_API_KEY_ID`, `CARTOGRAPHY_SPACELIFT_API_KEY_SECRET`, `CARTOGRAPHY_AWS_PROFILE`, `CARTOGRAPHY_AWS_REGION`, `CARTOGRAPHY_AWS_DEFAULT_REGION`, `CARTOGRAPHY_AWS_CONFIG_FILE`, `CARTOGRAPHY_AWS_SHARED_CREDENTIALS_FILE`, `CARTOGRAPHY_AWS_ACCESS_KEY_ID`, `CARTOGRAPHY_AWS_SECRET_ACCESS_KEY`, `CARTOGRAPHY_AWS_SESSION_TOKEN`, `CARTOGRAPHY_AWS_CONTAINER_CREDENTIALS_RELATIVE_URI`, `CARTOGRAPHY_AWS_CONTAINER_CREDENTIALS_FULL_URI`, `CARTOGRAPHY_AWS_EC2_METADATA_SERVICE_ENDPOINT`, `CARTOGRAPHY_AWS_ROLE_ARN`, `CARTOGRAPHY_AWS_WEB_IDENTITY_TOKEN_FILE`
-- **Params:** `spacelift_api_endpoint`, `spacelift_ec2_ownership_aws_profile`, `spacelift_ec2_ownership_s3_bucket`, `spacelift_ec2_ownership_s3_prefix`
+- **Params:** `spacelift_ec2_ownership_aws_profile`, `spacelift_ec2_ownership_s3_bucket`, `spacelift_ec2_ownership_s3_prefix`
 
 ## `subimage`
 
 Cartography subimage intelligence module.
 
 - **Required:** `CARTOGRAPHY_SUBIMAGE_CLIENT_ID`, `CARTOGRAPHY_SUBIMAGE_CLIENT_SECRET`
-- **Params:** `subimage_tenant_url`, `subimage_authkit_url`
+- **Addresses:** `CARTOGRAPHY_SUBIMAGE_TENANT_URL` (required), `CARTOGRAPHY_SUBIMAGE_AUTHKIT_URL` (default `https://auth.subimage.io`)
 
 ## `supabase`
 
 Cartography supabase intelligence module.
 
 - **Required:** `CARTOGRAPHY_SUPABASE_ACCESS_TOKEN`
-- **Params:** `supabase_organizations`, `supabase_base_url`
+- **Addresses:** `CARTOGRAPHY_SUPABASE_BASE_URL` (default `https://api.supabase.com`)
+- **Params:** `supabase_organizations`
 
 ## `syft`
 
@@ -435,15 +458,17 @@ Cartography syft intelligence module.
 
 Cartography tailscale intelligence module.
 
+- **Addresses:** `CARTOGRAPHY_TAILSCALE_BASE_URL` (default `https://api.tailscale.com/api/v2`)
 - **Optional:** `CARTOGRAPHY_TAILSCALE_TOKEN`, `CARTOGRAPHY_TAILSCALE_OAUTH_CLIENT_ID`, `CARTOGRAPHY_TAILSCALE_OAUTH_CLIENT_SECRET`
-- **Params:** `tailscale_org`, `tailscale_base_url`
+- **Params:** `tailscale_org`
 
 ## `tenable`
 
 Cartography tenable intelligence module.
 
 - **Required:** `CARTOGRAPHY_TENABLE_ACCESS_KEY`, `CARTOGRAPHY_TENABLE_SECRET_KEY`
-- **Params:** `tenable_url`, `tenable_tenant_id`, `tenable_findings_lookback_days`
+- **Addresses:** `CARTOGRAPHY_TENABLE_URL`
+- **Params:** `tenable_tenant_id`, `tenable_findings_lookback_days`
 
 ## `trivy`
 
@@ -455,28 +480,31 @@ Cartography trivy intelligence module.
 
 Cartography ubuntu intelligence module.
 
-- **Params:** `ubuntu_security_api_url`
+- **Addresses:** `CARTOGRAPHY_UBUNTU_SECURITY_API_URL`
 
 ## `vercel`
 
 Cartography vercel intelligence module.
 
 - **Required:** `CARTOGRAPHY_VERCEL_TOKEN`
-- **Params:** `vercel_team_id`, `vercel_base_url`
+- **Addresses:** `CARTOGRAPHY_VERCEL_BASE_URL` (default `https://api.vercel.com`)
+- **Params:** `vercel_team_id`
 
 ## `wiz`
 
 Cartography wiz intelligence module.
 
 - **Required:** `CARTOGRAPHY_WIZ_CLIENT_ID`, `CARTOGRAPHY_WIZ_CLIENT_SECRET`
-- **Params:** `wiz_graphql_url`, `wiz_auth_url`, `wiz_tenant_id`, `wiz_project_ids`, `wiz_lookback_days`
+- **Addresses:** `CARTOGRAPHY_WIZ_GRAPHQL_URL` (required), `CARTOGRAPHY_WIZ_AUTH_URL` (default `https://auth.app.wiz.io/oauth/token`)
+- **Params:** `wiz_tenant_id`, `wiz_project_ids`, `wiz_lookback_days`
 
 ## `workday`
 
 Cartography workday intelligence module.
 
 - **Required:** `CARTOGRAPHY_WORKDAY_API_PASSWORD`
-- **Params:** `workday_api_url`, `workday_api_login`
+- **Addresses:** `CARTOGRAPHY_WORKDAY_API_URL` (required)
+- **Params:** `workday_api_login`
 
 ## `workos`
 
