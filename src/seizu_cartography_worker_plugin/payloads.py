@@ -1,9 +1,9 @@
 """Workflow and activity payloads.
 
 Standard library only: Temporal's workflow sandbox and the worker import this
-module. Seizu and the worker can hold different versions of it, and every payload
-is durable history, so fields are only ever added, with defaults. Temporal ignores
-a field the receiver does not declare.
+module. The worker refuses a run from another version, but still has to read its
+payload to do so, and every payload is durable history: fields are only ever added,
+with defaults. Temporal ignores a field the receiver does not declare.
 """
 
 from dataclasses import dataclass, field
@@ -14,6 +14,9 @@ RUN_MODULE_ACTIVITY = "run_cartography_module"
 # ``ApplicationError.type`` values the worker raises.
 CONFIG_ERROR = "CartographyConfigError"
 MODULE_FAILED = "CartographyModuleFailed"
+VERSION_MISMATCH = "CartographyVersionMismatch"
+# Raised by the workflow when no worker picks a run up.
+WORKER_UNAVAILABLE = "CartographyWorkerUnavailable"
 
 # CartographySyncResult.status values.
 STATUS_COMPLETED = "completed"
@@ -50,8 +53,10 @@ class CartographySyncInput:
     retry_attempts: int = 2
     # When True, a failed module run skips all remaining stages.
     stop_on_failure: bool = False
-    # The version of this package that built the input, for the worker's errors.
+    # The version of this package that built the input. The worker refuses any other.
     plugin_version: str = ""
+    # How long an attempt may wait for a worker to pick it up.
+    queue_wait_seconds: int = 600
 
 
 @dataclass
@@ -65,6 +70,7 @@ class CartographyModuleRunRequest:
     heartbeat_timeout_seconds: int = 120
     retry_attempts: int = 2
     plugin_version: str = ""
+    queue_wait_seconds: int = 600
 
 
 @dataclass

@@ -3,7 +3,9 @@ import uuid
 from collections.abc import Callable
 from typing import Any
 
+import pytest
 from temporalio import activity
+from temporalio.client import WorkflowFailureError
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
@@ -224,3 +226,65 @@ async def test_module_wait_budget_exhausted_records_busy_failure() -> None:
     assert failure["status"] == "failed"
     assert "still in progress" in failure["output_tail"]
     assert holder_result["status"] == "completed"
+
+
+async def _run_without_an_activity_worker(env: WorkflowEnvironment, workflow_input: CartographySyncInput) -> Any:
+    async with Worker(env.client, task_queue="seizu", workflows=[CartographySyncWorkflow, CartographyModuleWorkflow]):
+        return await env.client.execute_workflow(
+            "cartography_sync", workflow_input, id=f"wf-{uuid.uuid4()}", task_queue="seizu"
+        )
+
+
+async def test_a_missing_worker_fails_the_run_and_releases_the_module() -> None:
+    stages = [
+        CartographyStage(runs=[CartographyModuleRun(module="github")]),
+        CartographyStage(runs=[CartographyModuleRun(module="cve")]),
+    ]
+    async with await WorkflowEnvironment.start_local() as env:
+        workflow_input = _input(stages, "nobody-polls-this", queue_wait_seconds=1, retry_attempts=3)
+        with pytest.raises(WorkflowFailureError) as excinfo:
+            await asyncio.wait_for(_run_without_an_activity_worker(env, workflow_input), timeout=20)
+        assert "'nobody-polls-this' within 1s" in str(excinfo.value.cause)
+        description = await env.client.get_workflow_handle("seizu-cartography-module:github").describe()
+        assert description.status is not None and description.status.name == "FAILED"
+
+
+async def test_a_worker_lost_between_attempts_fails_the_run() -> None:
+    _started.clear()
+
+    @activity.defn(name="run_cartography_module")
+    async def fail_once(inp: CartographyModuleActivityInput) -> CartographyModuleResult:
+        _started.append(inp.module)
+        raise ApplicationError("boom", type="CartographyModuleFailed")
+
+    stages = [CartographyStage(runs=[CartographyModuleRun(module="github")])]
+    async with await WorkflowEnvironment.start_local() as env:
+        cartography = Worker(env.client, task_queue="carto-lost", activities=[fail_once])
+        running = asyncio.create_task(cartography.run())
+        workflow_input = _input(stages, "carto-lost", queue_wait_seconds=2, retry_attempts=5)
+        sync = asyncio.create_task(_run_without_an_activity_worker(env, workflow_input))
+        while not _started:
+            await asyncio.sleep(0.05)
+        await cartography.shutdown()
+        await running
+        with pytest.raises(WorkflowFailureError) as excinfo:
+            await asyncio.wait_for(sync, timeout=20)
+    assert "no cartography worker" in str(excinfo.value.cause)
+
+
+async def test_a_version_mismatch_is_not_retried_and_fails_the_sync() -> None:
+    _started.clear()
+
+    @activity.defn(name="run_cartography_module")
+    async def refuse(inp: CartographyModuleActivityInput) -> CartographyModuleResult:
+        _started.append(inp.module)
+        raise ApplicationError("other version", type="CartographyVersionMismatch")
+
+    stages = [
+        CartographyStage(runs=[CartographyModuleRun(module="github")]),
+        CartographyStage(runs=[CartographyModuleRun(module="cve")]),
+    ]
+    with pytest.raises(WorkflowFailureError) as excinfo:
+        await _execute(_input(stages, "carto-q7", retry_attempts=3), "carto-q7", refuse)
+    assert _started == ["github"]
+    assert "other version" in str(excinfo.value.cause)

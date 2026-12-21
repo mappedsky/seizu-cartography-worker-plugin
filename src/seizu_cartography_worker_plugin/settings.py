@@ -46,6 +46,11 @@ def module_wait_seconds() -> int:
     return _positive_int("CARTOGRAPHY_MODULE_WAIT_SECONDS", 3600)
 
 
+def queue_wait_seconds() -> int:
+    """How long a module run may wait for a cartography worker to pick it up."""
+    return _positive_int("CARTOGRAPHY_QUEUE_WAIT_SECONDS", 600)
+
+
 def retry_attempts() -> int:
     """Attempts for one module run. Configuration errors are never retried."""
     return _positive_int("CARTOGRAPHY_SYNC_RETRY_ATTEMPTS", 2)
@@ -55,4 +60,5 @@ def validate() -> None:
     """Raise on an invalid value, at startup rather than in a request or a run."""
     module_timeout_seconds()
     module_wait_seconds()
+    queue_wait_seconds()
     retry_attempts()

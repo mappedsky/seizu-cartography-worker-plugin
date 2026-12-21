@@ -156,6 +156,7 @@ def build_input(context: WorkflowInputContext) -> CartographySyncInput:
         activity_task_queue=settings.task_queue(),
         module_timeout_seconds=timeout_seconds,
         module_wait_seconds=settings.module_wait_seconds(),
+        queue_wait_seconds=settings.queue_wait_seconds(),
         retry_attempts=settings.retry_attempts(),
         stop_on_failure=context.action_config.get("stop_on_failure") is True,
         plugin_version=importlib.metadata.version(_DISTRIBUTION),

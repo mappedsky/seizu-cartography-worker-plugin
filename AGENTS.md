@@ -25,8 +25,10 @@ mypy read. `docs/modules.md` is generated from the registry.
 - **The shared modules use the standard library only** and import nothing from
   Seizu. The worker imports them by name: renaming one, or a function in it, breaks
   the worker.
-- **The plugin and the worker can be on different versions.** The worker enforces
-  the registry it has; checks in Seizu are a courtesy.
+- **The worker runs only its own version's payloads**, so a module, param or default
+  can change between versions without compatibility code. Any change to them needs a
+  new version. The worker has to read a payload to refuse it, so `plugin_version`
+  never moves. Checks in Seizu are a courtesy.
 - **A param never names** an environment variable, a path, a command or the graph
   database. Those are `fixed_argv`. Credentials go through cartography's
   `--*-env-var` flags with fixed `CARTOGRAPHY_*` names.

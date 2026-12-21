@@ -22,22 +22,19 @@ every run against it.
 ## Versions
 
 A version is the cartography release the plugin is for, with an optional fourth
-number for our own fixes: `0.145.0`, then `0.145.0.1`. The worker image is
-versioned the same way. **Run a plugin and a worker for the same cartography
-release.** Each Seizu release names a matching pair.
+number for our own fixes: `0.145.0`, then `0.145.0.1`. The worker image has the same
+versions. **The worker runs only what the same version of the plugin sent, all four
+numbers included.** Each Seizu release names a matching pair.
 
-If they differ, nothing unsafe happens, because the worker checks each run itself:
-
-| | Result |
-|---|---|
-| Worker newer than the plugin | Modules both know keep working. New ones appear in the form once the plugin is updated |
-| Plugin newer than the worker | A run of something the worker lacks fails, with an error naming both versions |
+Upgrade the two together. Until both are on the new version, a cartography sync
+stops at its next module run, with an error naming both versions. The next scheduled
+run after the upgrade works as usual.
 
 ## Installing
 
 Seizu's published image and package already include this plugin. To run another
 version, build an image on Seizu's and use it for both the web service and the
-Temporal worker, with a worker image for the same cartography release:
+Temporal worker, with the worker image of the same version:
 
 ```dockerfile
 FROM ghcr.io/mappedsky/seizu:<version>
@@ -59,6 +56,7 @@ are in [its README](https://github.com/mappedsky/seizu-cartography-worker#config
 | `CARTOGRAPHY_TASK_QUEUE` | `seizu-cartography` | The Temporal task queue the cartography worker polls. Set the same value on the worker |
 | `CARTOGRAPHY_MODULE_TIMEOUT_SECONDS` | `3600` | Limit for one module run, unless the activity sets its own |
 | `CARTOGRAPHY_MODULE_WAIT_SECONDS` | `3600` | How long a run waits for an overlapping run of the same module |
+| `CARTOGRAPHY_QUEUE_WAIT_SECONDS` | `600` | How long a module run waits for a cartography worker to pick it up. The sync then fails, so set it above the time a worker restart takes |
 | `CARTOGRAPHY_SYNC_RETRY_ATTEMPTS` | `2` | Attempts for one module run. Configuration errors are never retried |
 
 [docs/modules.md](docs/modules.md) lists the modules, their params, and the
@@ -94,5 +92,5 @@ Tests read Seizu's plugin API from the commit in `SEIZU_REF`.
 3. Review each one in the registry. A flag that is a credential, a path or an
    address becomes a fixed argument, never a param.
 4. Run `make docs`, merge, and tag `v<version>`.
-5. Release the [worker](https://github.com/mappedsky/seizu-cartography-worker) for the
-   same cartography release.
+5. Release the [worker](https://github.com/mappedsky/seizu-cartography-worker) with the
+   same version. A fix here alone needs a worker release too.

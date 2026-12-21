@@ -12,7 +12,7 @@ can never become its own argv token.
 Seizu reads it to build the form and check a config as it is saved. The worker
 installs the same package and is where it is enforced: the activity validates
 every payload against its own copy and builds argv itself, so neither a forged
-Temporal payload nor a different version on Seizu's side can escape the allowlist.
+Temporal payload nor anything Seizu accepted can escape the allowlist.
 
 Standard library only: the worker imports this module.
 """

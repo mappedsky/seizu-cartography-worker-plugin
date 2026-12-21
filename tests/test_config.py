@@ -88,12 +88,14 @@ def test_build_input(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CARTOGRAPHY_TASK_QUEUE", "carto-q")
     monkeypatch.setenv("CARTOGRAPHY_MODULE_WAIT_SECONDS", "10")
     monkeypatch.setenv("CARTOGRAPHY_SYNC_RETRY_ATTEMPTS", "4")
+    monkeypatch.setenv("CARTOGRAPHY_QUEUE_WAIT_SECONDS", "20")
     runs = [*_runs("create-indexes"), {"module": "aws", "params": {"aws_best_effort_mode": True}}]
     built = config.build_input(_context(module_runs=runs, timeout_minutes=30, stop_on_failure=True))
     assert [[run.module for run in stage.runs] for stage in built.stages] == [["create-indexes"], ["aws"]]
     assert built.stages[1].runs[0].params == {"aws_best_effort_mode": True}
     assert (built.activity_task_queue, built.module_timeout_seconds) == ("carto-q", 1800)
     assert (built.module_wait_seconds, built.retry_attempts, built.stop_on_failure) == (10, 4, True)
+    assert built.queue_wait_seconds == 20
     assert built.plugin_version == importlib.metadata.version("seizu-cartography-worker-plugin")
 
 

@@ -10,7 +10,9 @@ child executes the run_cartography_module activity on the cartography worker's
 own task queue.
 
 A failed module run records a failed result; by default later stages still
-execute, unless the pipeline was configured with stop_on_failure.
+execute, unless the pipeline was configured with stop_on_failure. A worker that is
+missing, or has another version of this package, would fail every later run too, so
+the sync itself fails there, with that error.
 
 Workflow type names, the mutex ID and activity names are durable: changing one
 strands running syncs and lets old and new runs of a module overlap.
@@ -22,7 +24,13 @@ from typing import Any
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy, WorkflowIDReusePolicy
-from temporalio.exceptions import ApplicationError, WorkflowAlreadyStartedError
+from temporalio.exceptions import (
+    ActivityError,
+    ApplicationError,
+    TimeoutType,
+    WorkflowAlreadyStartedError,
+)
+from temporalio.exceptions import TimeoutError as TemporalTimeoutError
 
 with workflow.unsafe.imports_passed_through():
     from seizu_cartography_worker_plugin.payloads import (
@@ -31,6 +39,8 @@ with workflow.unsafe.imports_passed_through():
         STATUS_COMPLETED,
         STATUS_COMPLETED_WITH_ERRORS,
         STATUS_STOPPED_ON_FAILURE,
+        VERSION_MISMATCH,
+        WORKER_UNAVAILABLE,
         CartographyModuleActivityInput,
         CartographyModuleResult,
         CartographyModuleRunRequest,
@@ -44,6 +54,8 @@ MODULE_MUTEX_ID_PREFIX = "seizu-cartography-module:"
 # How often a pipeline retries starting a module run that is blocked by an
 # overlapping run of the same module.
 _MODULE_WAIT_POLL_SECONDS = 30
+# Failures of the worker rather than of a module.
+_WORKER_FAILURES = frozenset({VERSION_MISMATCH, WORKER_UNAVAILABLE})
 
 
 @workflow.defn(name="cartography_module")
@@ -52,25 +64,39 @@ class CartographyModuleWorkflow:
 
     @workflow.run
     async def run(self, request: CartographyModuleRunRequest) -> CartographyModuleResult:
-        result: CartographyModuleResult = await workflow.execute_activity(
-            RUN_MODULE_ACTIVITY,  # by name: registered on the cartography worker
-            CartographyModuleActivityInput(
-                module=request.module,
-                params=request.params,
-                timeout_seconds=request.timeout_seconds,
-                plugin_version=request.plugin_version,
-            ),
-            result_type=CartographyModuleResult,
-            task_queue=request.activity_task_queue,
-            # Slightly above the activity's own subprocess watchdog so the
-            # in-activity timeout (with its output excerpt) wins.
-            start_to_close_timeout=timedelta(seconds=request.timeout_seconds + 60),
-            heartbeat_timeout=timedelta(seconds=request.heartbeat_timeout_seconds),
-            retry_policy=RetryPolicy(
-                maximum_attempts=max(1, request.retry_attempts),
-                non_retryable_error_types=[CONFIG_ERROR],
-            ),
-        )
+        try:
+            result: CartographyModuleResult = await workflow.execute_activity(
+                RUN_MODULE_ACTIVITY,  # by name: registered on the cartography worker
+                CartographyModuleActivityInput(
+                    module=request.module,
+                    params=request.params,
+                    timeout_seconds=request.timeout_seconds,
+                    plugin_version=request.plugin_version,
+                ),
+                result_type=CartographyModuleResult,
+                task_queue=request.activity_task_queue,
+                # Bounds the wait for a worker on every attempt. Without it a missing
+                # worker leaves this workflow open, holding the module's mutex.
+                schedule_to_start_timeout=timedelta(seconds=request.queue_wait_seconds),
+                # Slightly above the activity's own subprocess watchdog so the
+                # in-activity timeout (with its output excerpt) wins.
+                start_to_close_timeout=timedelta(seconds=request.timeout_seconds + 60),
+                heartbeat_timeout=timedelta(seconds=request.heartbeat_timeout_seconds),
+                retry_policy=RetryPolicy(
+                    maximum_attempts=max(1, request.retry_attempts),
+                    non_retryable_error_types=[CONFIG_ERROR, VERSION_MISMATCH],
+                ),
+            )
+        except ActivityError as exc:
+            if isinstance(exc.cause, TemporalTimeoutError) and exc.cause.type == TimeoutType.SCHEDULE_TO_START:
+                raise ApplicationError(
+                    f"no cartography worker picked up module '{request.module}' from task queue"
+                    f" '{request.activity_task_queue}' within {request.queue_wait_seconds}s. Check that the"
+                    " worker is running, and that its CARTOGRAPHY_TASK_QUEUE and TEMPORAL_NAMESPACE are Seizu's",
+                    type=WORKER_UNAVAILABLE,
+                    non_retryable=True,
+                ) from None
+            raise
         return result
 
 
@@ -95,11 +121,15 @@ class CartographySyncWorkflow:
                 return_exceptions=True,
             )
             results: list[CartographyModuleResult] = []
+            worker_failure: ApplicationError | None = None
             for run, outcome in zip(stage.runs, settled, strict=True):
                 if isinstance(outcome, BaseException):
                     failure = self._failure_text(outcome)
                     workflow.logger.error("Cartography module %s failed: %s", run.module, failure)
                     had_failure = True
+                    root = self._root_cause(outcome)
+                    if isinstance(root, ApplicationError) and root.type in _WORKER_FAILURES:
+                        worker_failure = root
                     results.append(CartographyModuleResult(module=run.module, status="failed", output_tail=failure))
                 else:
                     results.append(outcome)
@@ -109,6 +139,8 @@ class CartographySyncWorkflow:
                 len(sync_input.stages),
                 [(r.module, r.status) for r in results],
             )
+            if worker_failure is not None:
+                raise ApplicationError(worker_failure.message, type=worker_failure.type, non_retryable=True)
             stage_results.append(CartographyStageResult(results=results))
             if had_failure and sync_input.stop_on_failure:
                 stopped = True
@@ -122,12 +154,16 @@ class CartographySyncWorkflow:
         return CartographySyncResult(stages=stage_results, status=status)
 
     @staticmethod
-    def _failure_text(exc: BaseException) -> str:
+    def _root_cause(exc: BaseException) -> BaseException:
         # Child workflow / activity errors carry generic messages; the
         # ApplicationError with the output excerpt is the root cause.
         while exc.__cause__ is not None:
             exc = exc.__cause__
-        return str(exc)
+        return exc
+
+    @classmethod
+    def _failure_text(cls, exc: BaseException) -> str:
+        return str(cls._root_cause(exc))
 
     @staticmethod
     def _skipped_stage(stage: CartographyStage) -> CartographyStageResult:
@@ -152,6 +188,7 @@ class CartographySyncWorkflow:
             heartbeat_timeout_seconds=sync_input.heartbeat_timeout_seconds,
             retry_attempts=sync_input.retry_attempts,
             plugin_version=sync_input.plugin_version,
+            queue_wait_seconds=sync_input.queue_wait_seconds,
         )
         waited = 0
         while True:
