@@ -8,7 +8,6 @@ from reporting import temporal_workflows
 from reporting.temporal_workflows import plugin_loader
 from temporalio.workflow import _Definition
 
-import generate_schema
 from seizu_cartography_worker_plugin import payloads
 from seizu_cartography_worker_plugin.plugin import PLUGIN
 
@@ -28,7 +27,7 @@ def test_seizu_loads_the_installed_plugin(monkeypatch: pytest.MonkeyPatch) -> No
     finally:
         plugin_loader.workflow_plugins.cache_clear()
     # Durable names: running syncs and stored workflows refer to them.
-    assert names == ["cartography_sync", "cartography_module", "cartography_describe_worker"]
+    assert names == ["cartography_sync", "cartography_module"]
 
 
 def test_the_spec_names_the_workflow_it_starts() -> None:
@@ -55,10 +54,6 @@ def test_the_workflow_module_does_not_import_seizu() -> None:
     """It is imported inside Temporal's workflow sandbox."""
     code = "import sys, seizu_cartography_worker_plugin.workflows; sys.exit('reporting' in sys.modules)"
     assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0  # noqa: S603
-
-
-def test_the_published_schema_is_current() -> None:
-    assert generate_schema.PATH.read_text(encoding="utf-8") == generate_schema.render()
 
 
 def test_the_package_does_not_require_seizu() -> None:

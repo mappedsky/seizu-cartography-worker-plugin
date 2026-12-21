@@ -10,28 +10,43 @@ which holds the credentials.
 ```
 Seizu web + Temporal worker                    seizu-cartography-worker
 ┌──────────────────────────────┐   Temporal   ┌──────────────────────────┐
-│ this plugin: form, workflows │ ───────────▶ │ module registry, CLI,    │
-│                              │  task queue  │ credentials              │
+│ this plugin: form, checks,   │ ───────────▶ │ checks again, then runs  │
+│ workflows                    │  task queue  │ cartography. Credentials │
 └──────────────────────────────┘              └──────────────────────────┘
 ```
 
-The plugin has no list of cartography's modules. The worker describes what it can
-run, over the [`seizu-cartography/1`](protocol/README.md) protocol, and the form
-follows. Upgrading cartography means running a newer worker image; Seizu and this
-plugin stay as they are.
+The plugin holds the list of cartography modules and options a sync may use, so
+the form works without the worker. The worker installs this same package and checks
+every run against it.
+
+## Versions
+
+A version is the cartography release the plugin is for, with an optional fourth
+number for our own fixes: `0.145.0`, then `0.145.0.1`. The worker image is
+versioned the same way. **Run a plugin and a worker for the same cartography
+release.** Each Seizu release names a matching pair.
+
+If they differ, nothing unsafe happens, because the worker checks each run itself:
+
+| | Result |
+|---|---|
+| Worker newer than the plugin | Modules both know keep working. New ones appear in the form once the plugin is updated |
+| Plugin newer than the worker | A run of something the worker lacks fails, with an error naming both versions |
 
 ## Installing
 
-Seizu's published image already includes this plugin: run the worker and it is
-ready. In an image of your own, install it for both the web service and the
-Temporal worker:
+Seizu's published image and package already include this plugin. To run another
+version, build an image on Seizu's and use it for both the web service and the
+Temporal worker, with a worker image for the same cartography release:
 
-```bash
-uv pip install seizu-cartography-worker-plugin
+```dockerfile
+FROM ghcr.io/mappedsky/seizu:<version>
+USER root
+RUN uv pip install --system seizu-cartography-worker-plugin==0.145.0
+USER seizu
 ```
 
-It needs a Seizu with workflow plugin API 1, and a worker that speaks
-`seizu-cartography/1`.
+It needs a Seizu with workflow plugin API 1.
 
 ## Settings
 
@@ -40,13 +55,14 @@ are in [its README](https://github.com/mappedsky/seizu-cartography-worker#config
 
 | Variable | Default | What it controls |
 |---|---|---|
+| `CARTOGRAPHY_ENABLED_MODULES` | all | Comma-separated modules a workflow may use. Set the same value on the worker, which enforces it |
 | `CARTOGRAPHY_TASK_QUEUE` | `seizu-cartography` | The Temporal task queue the cartography worker polls. Set the same value on the worker |
 | `CARTOGRAPHY_MODULE_TIMEOUT_SECONDS` | `3600` | Limit for one module run, unless the activity sets its own |
 | `CARTOGRAPHY_MODULE_WAIT_SECONDS` | `3600` | How long a run waits for an overlapping run of the same module |
 | `CARTOGRAPHY_SYNC_RETRY_ATTEMPTS` | `2` | Attempts for one module run. Configuration errors are never retried |
 
-`CARTOGRAPHY_ENABLED_MODULES` is set on the worker only. The form offers what the
-worker allows.
+[docs/modules.md](docs/modules.md) lists the modules, their params, and the
+credentials and files each one needs on the worker.
 
 ## How runs behave
 
@@ -57,25 +73,26 @@ worker allows.
 - A failed module run is recorded and the sync continues, unless **Stop on
   failure** is set. A param the worker refuses is a failed module run.
 
-## When the form has no modules
-
-The form says why. The usual reasons:
-
-| Message | What to do |
-|---|---|
-| No cartography worker is polling task queue … | Start the worker, and check that `CARTOGRAPHY_TASK_QUEUE`, `TEMPORAL_ADDRESS` and `TEMPORAL_NAMESPACE` match on both sides |
-| The worker … does not support `seizu-cartography/1` | Replace Seizu's former `ghcr.io/mappedsky/seizu-cartography` image with `ghcr.io/mappedsky/seizu-cartography-worker` |
-
-A new or changed worker is noticed within a few minutes; reload the page to see
-its modules. Saved workflows keep running whether or not the form can be filled.
-
 ## Developing
 
 ```bash
-make test     # unit tests, against a local Temporal server
-make lint     # pre-commit on every file, including mypy
-make schema   # regenerate the protocol's JSON Schema
+make test       # unit tests, against a local Temporal server
+make lint       # pre-commit on every file, including mypy
+make contract   # check the registry against the cartography image it is for
+make docs       # regenerate docs/modules.md
 ```
 
 Tests read Seizu's plugin API from the commit in `SEIZU_REF`.
 `SEIZU_SRC=../seizu make test` uses a local checkout.
+
+### Upgrading cartography
+
+1. Change the release and digest in `contract/Dockerfile`, `CARTOGRAPHY_VERSION` in
+   `registry.py`, and the version in `pyproject.toml`. Run `uv lock`.
+2. Run `make contract`. It lists every module and flag that was added, renamed or
+   removed, and has the new CLI parse every module's default command.
+3. Review each one in the registry. A flag that is a credential, a path or an
+   address becomes a fixed argument, never a param.
+4. Run `make docs`, merge, and tag `v<version>`.
+5. Release the [worker](https://github.com/mappedsky/seizu-cartography-worker) for the
+   same cartography release.

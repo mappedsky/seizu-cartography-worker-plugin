@@ -2,6 +2,8 @@
 
 import os
 
+from seizu_cartography_worker_plugin.registry import ALWAYS_ENABLED_MODULES, MODULE_REGISTRY, parse_enabled_modules
+
 
 def _positive_int(name: str, default: int) -> int:
     raw = os.environ.get(name, "").strip()
@@ -19,6 +21,19 @@ def _positive_int(name: str, default: int) -> int:
 def task_queue() -> str:
     """The task queue the cartography worker polls. Set the same value on the worker."""
     return os.environ.get("CARTOGRAPHY_TASK_QUEUE", "").strip() or "seizu-cartography"
+
+
+def enabled_modules() -> list[str]:
+    """The modules a workflow may use, sorted.
+
+    ``CARTOGRAPHY_ENABLED_MODULES`` empty means every module. Names this release
+    does not have are ignored, and the structural stages are always included. Set
+    it on the worker as well, which is where it is enforced.
+    """
+    configured = parse_enabled_modules(os.environ.get("CARTOGRAPHY_ENABLED_MODULES"))
+    if not configured:
+        return sorted(MODULE_REGISTRY)
+    return sorted({name for name in configured if name in MODULE_REGISTRY} | ALWAYS_ENABLED_MODULES)
 
 
 def module_timeout_seconds() -> int:

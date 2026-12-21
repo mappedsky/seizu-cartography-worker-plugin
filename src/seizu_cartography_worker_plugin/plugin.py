@@ -7,11 +7,7 @@ from reporting.workflow_plugins import (
     WorkflowSpec,
 )
 
-from seizu_cartography_worker_plugin import catalog, config, payloads, settings
-
-# Cheap when there is nothing to do: catalog.refresh keeps its own, longer
-# interval, and this one bounds how long a new worker goes unnoticed.
-_REFRESH_SECONDS = 20.0
+from seizu_cartography_worker_plugin import config, payloads, settings
 
 
 def _summary(value: payloads.CartographySyncResult) -> str:
@@ -19,13 +15,9 @@ def _summary(value: payloads.CartographySyncResult) -> str:
 
 
 def _temporal_workflows() -> list[type]:
-    from seizu_cartography_worker_plugin.workflows import (
-        CartographyDescribeWorkerWorkflow,
-        CartographyModuleWorkflow,
-        CartographySyncWorkflow,
-    )
+    from seizu_cartography_worker_plugin.workflows import CartographyModuleWorkflow, CartographySyncWorkflow
 
-    return [CartographySyncWorkflow, CartographyModuleWorkflow, CartographyDescribeWorkerWorkflow]
+    return [CartographySyncWorkflow, CartographyModuleWorkflow]
 
 
 settings.validate()
@@ -52,6 +44,4 @@ PLUGIN = WorkflowPlugin(
         )
     ],
     temporal_workflows=_temporal_workflows,
-    refresh=catalog.refresh,
-    refresh_seconds=_REFRESH_SECONDS,
 )

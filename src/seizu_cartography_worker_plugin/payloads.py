@@ -1,19 +1,15 @@
 """Workflow and activity payloads.
 
-Imported inside Temporal's workflow sandbox: standard-library dataclasses only.
-``CartographyModuleActivityInput``, ``CartographyModuleResult`` and
-``DescribeWorkerInput`` cross to the worker and are part of the
-``seizu-cartography/1`` protocol. Every payload is also durable history, so
-fields are only ever added, with defaults.
+Standard library only: Temporal's workflow sandbox and the worker import this
+module. Seizu and the worker can hold different versions of it, and every payload
+is durable history, so fields are only ever added, with defaults. Temporal ignores
+a field the receiver does not declare.
 """
 
 from dataclasses import dataclass, field
 from typing import Any
 
-PROTOCOL = "seizu-cartography/1"
-
 RUN_MODULE_ACTIVITY = "run_cartography_module"
-DESCRIBE_WORKER_ACTIVITY = "describe_cartography_worker"
 
 # ``ApplicationError.type`` values the worker raises.
 CONFIG_ERROR = "CartographyConfigError"
@@ -54,6 +50,8 @@ class CartographySyncInput:
     retry_attempts: int = 2
     # When True, a failed module run skips all remaining stages.
     stop_on_failure: bool = False
+    # The version of this package that built the input, for the worker's errors.
+    plugin_version: str = ""
 
 
 @dataclass
@@ -66,6 +64,7 @@ class CartographyModuleRunRequest:
     activity_task_queue: str = "seizu-cartography"
     heartbeat_timeout_seconds: int = 120
     retry_attempts: int = 2
+    plugin_version: str = ""
 
 
 @dataclass
@@ -75,6 +74,7 @@ class CartographyModuleActivityInput:
     # The worker stops the run itself after this long; the activity's
     # start-to-close timeout is set slightly above it.
     timeout_seconds: int = 3600
+    plugin_version: str = ""
 
 
 @dataclass
@@ -96,16 +96,3 @@ class CartographyStageResult:
 class CartographySyncResult:
     stages: list[CartographyStageResult] = field(default_factory=list)
     status: str = STATUS_COMPLETED
-
-
-@dataclass
-class DescribeWorkerInput:
-    # The protocol versions the caller understands.
-    protocols: list[str] = field(default_factory=lambda: [PROTOCOL])
-
-
-@dataclass
-class DescribeWorkerRequest:
-    """Input of the ``cartography_describe_worker`` workflow."""
-
-    activity_task_queue: str = "seizu-cartography"

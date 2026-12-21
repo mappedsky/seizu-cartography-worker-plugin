@@ -5,31 +5,40 @@ params. Runs execute one at a time, in order; parallelism comes from placing
 several cartography activities in one workflow stage. ``create-indexes`` and
 ``analysis`` are ordinary modules the user places.
 
-Checks here are for the person editing the workflow. The worker validates every
-run again, against its own registry, and is the only place that has to.
+Fields and checks come from the registry shipped in this package, so editing a
+workflow never needs the worker. The worker checks every run again.
 """
 
+import importlib.metadata
 import json
-import re
 from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError
 from reporting.workflow_plugins import ActionConfigFieldDef, WorkflowInputContext
 
-from seizu_cartography_worker_plugin import catalog, settings
-from seizu_cartography_worker_plugin.description import (
+from seizu_cartography_worker_plugin import settings
+from seizu_cartography_worker_plugin.payloads import CartographyModuleRun, CartographyStage, CartographySyncInput
+from seizu_cartography_worker_plugin.registry import (
     BOOLEAN,
+    CARTOGRAPHY_VERSION,
     ENUM,
+    MODULE_REGISTRY,
     NUMBER,
     STRING,
     STRING_LIST,
-    ModuleDescription,
-    ParamDescription,
+    FlagSpec,
+    validate_module_params,
 )
-from seizu_cartography_worker_plugin.payloads import CartographyModuleRun, CartographyStage, CartographySyncInput
 
+_DISTRIBUTION = "seizu-cartography-worker-plugin"
 _MAX_TIMEOUT_MINUTES = 24 * 60
-_FIELD_TYPES = {BOOLEAN: "boolean", NUMBER: "number", ENUM: "select", STRING_LIST: "string_list"}
+_FIELD_TYPES = {
+    BOOLEAN: "boolean",
+    NUMBER: "number",
+    STRING: "string",
+    ENUM: "select",
+    STRING_LIST: "string_list",
+}
 
 
 class ModuleRunConfig(BaseModel):
@@ -37,25 +46,24 @@ class ModuleRunConfig(BaseModel):
     params: dict[str, Any] = Field(default_factory=dict)
 
 
-def _param_field(param: ParamDescription) -> ActionConfigFieldDef:
+def _param_field(flag: FlagSpec) -> ActionConfigFieldDef:
     return ActionConfigFieldDef.model_validate(
         {
-            "name": param.name,
-            "label": param.name.replace("_", " ").capitalize(),
-            "type": _FIELD_TYPES.get(param.type, "string"),
+            "name": flag.name,
+            "label": flag.name.replace("_", " ").capitalize(),
+            "type": _FIELD_TYPES[flag.type],
             "required": False,
-            "description": param.description or None,
-            "default": param.default,
-            "options": param.choices if param.type in (ENUM, STRING_LIST) else None,
-            "minimum": param.minimum,
-            "maximum": param.maximum,
+            "description": flag.description or None,
+            "default": flag.default,
+            "options": list(flag.choices) if flag.type in (ENUM, STRING_LIST) else None,
+            "minimum": flag.min_value,
+            "maximum": flag.max_value,
         }
     )
 
 
 def config_fields() -> list[ActionConfigFieldDef]:
-    description = catalog.current()
-    modules = sorted(description.modules, key=lambda module: module.name) if description is not None else []
+    modules = settings.enabled_modules()
     return [
         ActionConfigFieldDef(
             name="module_runs",
@@ -63,13 +71,12 @@ def config_fields() -> list[ActionConfigFieldDef]:
             type="module_runs",
             required=True,
             description=(
-                "Ordered module runs, executed sequentially. Place create-indexes"
-                " before ingestion modules and analysis after them."
-                if description is not None
-                else f"No modules to choose from. {catalog.problem()}"
+                f"Ordered module runs of cartography {CARTOGRAPHY_VERSION}, executed"
+                " sequentially. Place create-indexes before ingestion modules and"
+                " analysis after them."
             ),
-            options=[module.name for module in modules],
-            item_schemas={module.name: [_param_field(param) for param in module.params] for module in modules},
+            options=modules,
+            item_schemas={name: [_param_field(flag) for flag in MODULE_REGISTRY[name].flags] for name in modules},
         ),
         ActionConfigFieldDef(
             name="stop_on_failure",
@@ -94,6 +101,7 @@ def _parse_module_runs(action_config: dict[str, Any]) -> tuple[list[CartographyM
     raw = action_config.get("module_runs")
     if not isinstance(raw, list) or not raw:
         return [], ["'module_runs' must be a non-empty list of module runs"]
+    enabled = settings.enabled_modules()
     runs: list[CartographyModuleRun] = []
     errors: list[str] = []
     for index, value in enumerate(raw, start=1):
@@ -104,80 +112,17 @@ def _parse_module_runs(action_config: dict[str, Any]) -> tuple[list[CartographyM
             location = ".".join(str(part) for part in first["loc"])
             errors.append(f"module run {index}: {location + ': ' if location else ''}{first['msg']}")
             continue
+        if run.module not in enabled:
+            errors.append(f"module run {index}: module '{run.module}' is not enabled (enabled: {enabled})")
+            continue
+        errors.extend(f"module run {index}: {error}" for error in validate_module_params(run.module, run.params))
         runs.append(CartographyModuleRun(module=run.module, params=dict(run.params)))
     return runs, errors
 
 
-def _matches(pattern: str | None, value: str) -> bool:
-    if pattern is None:
-        return True
-    try:
-        return re.fullmatch(pattern, value) is not None
-    except re.error:
-        # Not ours to judge; the worker checks the value again.
-        return True
-
-
-def _value_error(param: ParamDescription, value: object, value_pattern: str | None) -> str | None:
-    if param.type == BOOLEAN:
-        return None if isinstance(value, bool) else f"param '{param.name}' must be a boolean"
-    if param.type == NUMBER:
-        if isinstance(value, bool) or not isinstance(value, int):
-            return f"param '{param.name}' must be an integer"
-        if param.minimum is not None and value < param.minimum:
-            return f"param '{param.name}' must be >= {param.minimum}"
-        if param.maximum is not None and value > param.maximum:
-            return f"param '{param.name}' must be <= {param.maximum}"
-        return None
-    if param.type == STRING_LIST:
-        if not isinstance(value, list) or not value or not all(isinstance(item, str) and item for item in value):
-            return f"param '{param.name}' must be a non-empty list of strings"
-        if not all(_matches(value_pattern, item) for item in value):
-            return f"param '{param.name}' contains characters outside the allowed set"
-        if param.choices and not set(value) <= set(param.choices):
-            return f"param '{param.name}' values must be one of {sorted(param.choices)}"
-        return None
-    if param.type in (STRING, ENUM):
-        if not isinstance(value, str) or not value:
-            return f"param '{param.name}' must be a non-empty string"
-        if not _matches(value_pattern, value):
-            return f"param '{param.name}' contains characters outside the allowed set"
-        if param.type == ENUM and value not in param.choices:
-            return f"param '{param.name}' must be one of {sorted(param.choices)}"
-        if not _matches(param.pattern, value):
-            return f"param '{param.name}' does not match the allowed pattern"
-    return None
-
-
-def _run_errors(
-    run: CartographyModuleRun, modules: dict[str, ModuleDescription], value_pattern: str | None
-) -> list[str]:
-    module = modules.get(run.module)
-    if module is None:
-        return [f"module '{run.module}' is not enabled (enabled: {sorted(modules)})"]
-    params = {param.name: param for param in module.params}
-    errors: list[str] = []
-    for name, value in run.params.items():
-        if name not in params:
-            errors.append(f"module '{run.module}' does not allow param '{name}' (allowed: {sorted(params) or 'none'})")
-        elif error := _value_error(params[name], value, value_pattern):
-            errors.append(f"module '{run.module}': {error}")
-    return errors
-
-
 def validate_config(action_config: dict[str, Any]) -> str | None:
-    """Check a submitted config against what the worker offers."""
-    runs, errors = _parse_module_runs(action_config)
-    if not errors:
-        description = catalog.current()
-        if description is None:
-            return f"module runs cannot be checked. {catalog.problem()}"
-        modules = {module.name: module for module in description.modules}
-        errors = [
-            f"module run {index}: {error}"
-            for index, run in enumerate(runs, start=1)
-            for error in _run_errors(run, modules, description.value_pattern)
-        ]
+    """Why a submitted config cannot be saved, or None."""
+    _, errors = _parse_module_runs(action_config)
     if errors:
         return "; ".join(errors)
     timeout_minutes = action_config.get("timeout_minutes")
@@ -192,8 +137,8 @@ def validate_config(action_config: dict[str, Any]) -> str | None:
 def build_input(context: WorkflowInputContext) -> CartographySyncInput:
     """Build the workflow input from a saved config.
 
-    Checks its shape only. A scheduled run must not depend on this process
-    having reached the worker, which rejects what it does not allow.
+    Raises ``ValueError`` when it is no longer valid, for example after an operator
+    narrowed CARTOGRAPHY_ENABLED_MODULES.
     """
     runs, errors = _parse_module_runs(context.action_config)
     if errors:
@@ -213,6 +158,7 @@ def build_input(context: WorkflowInputContext) -> CartographySyncInput:
         module_wait_seconds=settings.module_wait_seconds(),
         retry_attempts=settings.retry_attempts(),
         stop_on_failure=context.action_config.get("stop_on_failure") is True,
+        plugin_version=importlib.metadata.version(_DISTRIBUTION),
     )
 
 

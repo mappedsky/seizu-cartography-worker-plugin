@@ -1,0 +1,3 @@
+# Only what contract/Dockerfile copies.
+*
+!src/seizu_cartography_worker_plugin/*.py

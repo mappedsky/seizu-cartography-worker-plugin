@@ -27,7 +27,6 @@ from temporalio.exceptions import ApplicationError, WorkflowAlreadyStartedError
 with workflow.unsafe.imports_passed_through():
     from seizu_cartography_worker_plugin.payloads import (
         CONFIG_ERROR,
-        DESCRIBE_WORKER_ACTIVITY,
         RUN_MODULE_ACTIVITY,
         STATUS_COMPLETED,
         STATUS_COMPLETED_WITH_ERRORS,
@@ -39,8 +38,6 @@ with workflow.unsafe.imports_passed_through():
         CartographyStageResult,
         CartographySyncInput,
         CartographySyncResult,
-        DescribeWorkerInput,
-        DescribeWorkerRequest,
     )
 
 MODULE_MUTEX_ID_PREFIX = "seizu-cartography-module:"
@@ -61,6 +58,7 @@ class CartographyModuleWorkflow:
                 module=request.module,
                 params=request.params,
                 timeout_seconds=request.timeout_seconds,
+                plugin_version=request.plugin_version,
             ),
             result_type=CartographyModuleResult,
             task_queue=request.activity_task_queue,
@@ -153,6 +151,7 @@ class CartographySyncWorkflow:
             activity_task_queue=sync_input.activity_task_queue,
             heartbeat_timeout_seconds=sync_input.heartbeat_timeout_seconds,
             retry_attempts=sync_input.retry_attempts,
+            plugin_version=sync_input.plugin_version,
         )
         waited = 0
         while True:
@@ -181,25 +180,3 @@ class CartographySyncWorkflow:
                 await workflow.sleep(_MODULE_WAIT_POLL_SECONDS)
                 waited += _MODULE_WAIT_POLL_SECONDS
         return await handle
-
-
-@workflow.defn(name="cartography_describe_worker")
-class CartographyDescribeWorkerWorkflow:
-    """Asks the cartography worker what it can run.
-
-    Returns the description undecoded, so a field this version does not know
-    never fails the workflow.
-    """
-
-    @workflow.run
-    async def run(self, request: DescribeWorkerRequest) -> dict[str, Any]:
-        description: dict[str, Any] = await workflow.execute_activity(
-            DESCRIBE_WORKER_ACTIVITY,
-            DescribeWorkerInput(),
-            result_type=dict[str, Any],
-            task_queue=request.activity_task_queue,
-            start_to_close_timeout=timedelta(seconds=15),
-            schedule_to_close_timeout=timedelta(seconds=40),
-            retry_policy=RetryPolicy(maximum_attempts=2),
-        )
-        return description

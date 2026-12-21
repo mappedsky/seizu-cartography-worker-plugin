@@ -36,7 +36,7 @@ jobs:
           fi
 
       - name: Test
-        run: make test
+        run: make test contract
 
       - name: Build
         run: make build
