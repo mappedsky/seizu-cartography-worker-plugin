@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 name = "seizu-cartography-worker-plugin"
 # The cartography release of registry.py, then an optional revision of our own
 # (0.145.0, 0.145.0.1, ...).
-version = "0.145.0"
+version = "0.146.0"
 description = "Seizu workflow plugin for scheduled cartography syncs on a separate worker"
 readme = "README.md"
 requires-python = ">=3.12"
