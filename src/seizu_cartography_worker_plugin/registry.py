@@ -92,9 +92,9 @@ class FlagSpec:
 
 @dataclass(frozen=True)
 class AddressSpec:
-    """A cartography CLI flag naming a service, set by the operator on the worker.
+    """A cartography CLI flag naming a service or a report source, set by the operator on the worker.
 
-    Cartography sends the module's credentials to it, so it is never a param.
+    Cartography uses the module's credentials there, so it is never a param.
     """
 
     name: str  # e.g. "wiz_auth_url", also the param it is refused as
@@ -152,6 +152,7 @@ _AWS_SDK_ENV = (
     "AWS_SESSION_TOKEN",
     "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
     "AWS_CONTAINER_CREDENTIALS_FULL_URI",
+    "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE",
     "AWS_EC2_METADATA_SERVICE_ENDPOINT",
     "AWS_ROLE_ARN",
     "AWS_WEB_IDENTITY_TOKEN_FILE",
@@ -664,7 +665,14 @@ MODULE_REGISTRY: dict[str, CartographyModuleSpec] = {
         "docker_scout",
         fixed_argv=("--docker-scout-source=/etc/cartography/reports/docker-scout",),
     ),
-    "trivy": _module("trivy", fixed_argv=("--trivy-source=/etc/cartography/reports/trivy",)),
+    "trivy": _module(
+        "trivy",
+        description="Trivy image scan results, from a directory or S3.",
+        # An s3:// source is read with the AWS SDK's own credentials.
+        addresses=(_address("trivy_source", default="/etc/cartography/reports/trivy"),),
+        optional_env=_AWS_OPTIONAL_ENV,
+        env_mappings=_AWS_ENV_MAPPINGS,
+    ),
     "syft": _module("syft", fixed_argv=("--syft-source=/etc/cartography/reports/syft",)),
     "aibom": _module("aibom", fixed_argv=("--aibom-source=/etc/cartography/reports/aibom",)),
     "ubuntu": _module(

@@ -23,7 +23,7 @@ The modules of cartography {CARTOGRAPHY_VERSION} a sync can run. Set a module's
 variables and mount its files on the cartography worker's container. **Required**
 variables must be set, or its runs fail with an error naming them; a param listed
 with variables needs them only when it is used. **Addresses** say where cartography
-sends the module's credentials, so they are worker variables too and not params.
+uses the module's credentials, so they are worker variables too and not params.
 """
 
 
