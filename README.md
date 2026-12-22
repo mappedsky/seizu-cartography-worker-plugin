@@ -41,7 +41,7 @@ Temporal worker, after moving the worker to the same version:
 ```dockerfile
 FROM ghcr.io/mappedsky/seizu:<version>
 USER root
-RUN uv pip install --system seizu-cartography-worker-plugin==0.146.0
+RUN uv pip install --system seizu-cartography-worker-plugin==0.146.0.1
 USER seizu
 ```
 

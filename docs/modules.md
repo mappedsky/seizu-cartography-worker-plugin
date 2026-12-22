@@ -6,7 +6,7 @@ The modules of cartography 0.146.0 a sync can run. Set a module's
 variables and mount its files on the cartography worker's container. **Required**
 variables must be set, or its runs fail with an error naming them; a param listed
 with variables needs them only when it is used. **Addresses** say where cartography
-sends the module's credentials, so they are worker variables too and not params.
+uses the module's credentials, so they are worker variables too and not params.
 
 ## `aibom`
 
@@ -541,9 +541,10 @@ Cartography tenable intelligence module.
 
 ## `trivy`
 
-Cartography trivy intelligence module.
+Trivy image scan results, from a directory or S3.
 
-- **Files:** `/etc/cartography/reports/trivy`
+- **Addresses:** `CARTOGRAPHY_TRIVY_SOURCE` (default `/etc/cartography/reports/trivy`)
+- **Optional:** `CARTOGRAPHY_AWS_PROFILE`, `CARTOGRAPHY_AWS_REGION`, `CARTOGRAPHY_AWS_DEFAULT_REGION`, `CARTOGRAPHY_AWS_CONFIG_FILE`, `CARTOGRAPHY_AWS_SHARED_CREDENTIALS_FILE`, `CARTOGRAPHY_AWS_ACCESS_KEY_ID`, `CARTOGRAPHY_AWS_SECRET_ACCESS_KEY`, `CARTOGRAPHY_AWS_SESSION_TOKEN`, `CARTOGRAPHY_AWS_CONTAINER_CREDENTIALS_RELATIVE_URI`, `CARTOGRAPHY_AWS_CONTAINER_CREDENTIALS_FULL_URI`, `CARTOGRAPHY_AWS_EC2_METADATA_SERVICE_ENDPOINT`, `CARTOGRAPHY_AWS_ROLE_ARN`, `CARTOGRAPHY_AWS_WEB_IDENTITY_TOKEN_FILE`
 
 ## `trufflehog`
 

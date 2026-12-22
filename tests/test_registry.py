@@ -257,6 +257,23 @@ def test_addresses_come_from_the_worker_and_never_from_params() -> None:
         module_address_argv("gitlab", {"CARTOGRAPHY_GITLAB_URL": "https://a b"})
 
 
+def test_trivy_reads_its_reports_from_where_the_worker_says() -> None:
+    default = "--trivy-source=/etc/cartography/reports/trivy"
+    assert module_address_argv("trivy", {}) == [default]
+    assert module_address_argv("trivy", {"CARTOGRAPHY_TRIVY_SOURCE": ""}) == [default]
+    assert module_address_argv("trivy", {"CARTOGRAPHY_TRIVY_SOURCE": "s3://reports/trivy/"}) == [
+        "--trivy-source=s3://reports/trivy/"
+    ]
+    # The source is given once: never by the fixed argv as well.
+    assert build_module_argv("trivy", {}) == ["--selected-modules=trivy"]
+    (error,) = validate_module_params("trivy", {"trivy_source": "s3://elsewhere/"})
+    assert "set CARTOGRAPHY_TRIVY_SOURCE there" in error
+    # S3 credentials reach the run, under the names the SDK reads.
+    assert module_env("trivy", {})[0] == ()
+    assert "CARTOGRAPHY_AWS_REGION" in module_env("trivy", {})[1]
+    assert dict(MODULE_REGISTRY["trivy"].env_mappings)["CARTOGRAPHY_AWS_REGION"] == "AWS_REGION"
+
+
 def test_no_param_names_an_address() -> None:
     """A name that looks like one belongs in ``addresses``: credentials are sent there."""
     looks_like_one = re.compile(r"(^|_)(url|uri|host|hostname|endpoint|domain|server|address|site)$")
