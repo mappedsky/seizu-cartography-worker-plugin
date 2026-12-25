@@ -108,7 +108,7 @@ def module_registry_flags() -> dict[str, set[str]]:
     result: dict[str, set[str]] = {}
     for module, spec in MODULE_REGISTRY.items():
         flags = {flag.flag for flag in spec.flags}
-        flags.update(address.flag for address in spec.addresses)
+        flags.update(setting.flag for setting in (*spec.addresses, *spec.worker_settings))
         flags.update(token.split("=", 1)[0] for token in spec.fixed_argv)
         flags.update(token.split("=", 1)[0] for flag in spec.flags for token in flag.with_argv)
         result[module] = flags

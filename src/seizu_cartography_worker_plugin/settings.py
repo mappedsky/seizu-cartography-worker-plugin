@@ -1,14 +1,8 @@
 """Settings, read from the environment of Seizu's web and Temporal worker services."""
 
 import os
-import re
 
-from seizu_cartography_worker_plugin.registry import (
-    ALWAYS_ENABLED_MODULES,
-    MODULE_REGISTRY,
-    OCI_REGISTRY_ID_PATTERN,
-    parse_enabled_modules,
-)
+from seizu_cartography_worker_plugin.registry import ALWAYS_ENABLED_MODULES, MODULE_REGISTRY, parse_enabled_modules
 
 
 def _positive_int(name: str, default: int) -> int:
@@ -47,26 +41,6 @@ def module_timeout_seconds() -> int:
     return _positive_int("CARTOGRAPHY_MODULE_TIMEOUT_SECONDS", 3600)
 
 
-def _oci_registry_ids(variable: str) -> list[str]:
-    names = parse_enabled_modules(os.environ.get(variable))
-    if any(not re.fullmatch(OCI_REGISTRY_ID_PATTERN, name) for name in names):
-        raise ValueError(f"{variable} must contain comma-separated registry IDs")
-    return sorted(names)
-
-
-def oci_registry_ids() -> list[str]:
-    """The names the operator exposes to workflows."""
-    return _oci_registry_ids("CARTOGRAPHY_OCI_REGISTRY_IDS")
-
-
-def oci_query_registry_ids() -> list[str]:
-    """The named registries whose inventory comes from an input query."""
-    ids = _oci_registry_ids("CARTOGRAPHY_OCI_QUERY_REGISTRY_IDS")
-    if set(ids) - set(oci_registry_ids()):
-        raise ValueError("CARTOGRAPHY_OCI_QUERY_REGISTRY_IDS must be a subset of CARTOGRAPHY_OCI_REGISTRY_IDS")
-    return ids
-
-
 def module_wait_seconds() -> int:
     """How long a module run may wait for an overlapping run of the same module."""
     return _positive_int("CARTOGRAPHY_MODULE_WAIT_SECONDS", 3600)
@@ -88,4 +62,3 @@ def validate() -> None:
     module_wait_seconds()
     queue_wait_seconds()
     retry_attempts()
-    oci_query_registry_ids()

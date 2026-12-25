@@ -24,7 +24,6 @@ from seizu_cartography_worker_plugin.registry import (
     ENUM,
     MODULE_REGISTRY,
     NUMBER,
-    OCI_REGISTRY_ID,
     STRING,
     STRING_LIST,
     FlagSpec,
@@ -33,6 +32,7 @@ from seizu_cartography_worker_plugin.registry import (
 
 _DISTRIBUTION = "seizu-cartography-worker-plugin"
 _MAX_TIMEOUT_MINUTES = 24 * 60
+_QUERY_HOST = "oci_registry_query_host"
 _QUERY_REPOSITORIES = "oci_registry_query_repositories"
 _FIELD_TYPES = {
     BOOLEAN: "boolean",
@@ -67,25 +67,8 @@ def _param_field(flag: FlagSpec) -> ActionConfigFieldDef:
 def config_fields() -> list[ActionConfigFieldDef]:
     modules = settings.enabled_modules()
     item_schemas = {name: [_param_field(flag) for flag in MODULE_REGISTRY[name].flags] for name in modules}
-    if "oci_registry" in item_schemas and (registries := settings.oci_registry_ids()):
-        query_registries = settings.oci_query_registry_ids()
-        description = "Inventory the repositories configured for this registry."
-        if query_registries:
-            description = (
-                "Connect a repository query to the activity's input for these registries: "
-                + ", ".join(query_registries)
-                + "."
-            )
-        item_schemas["oci_registry"] = [
-            ActionConfigFieldDef(
-                name=OCI_REGISTRY_ID,
-                label="Registry",
-                type="select",
-                required=True,
-                options=registries,
-                description=description,
-            ),
-        ]
+    if "oci_registry" in item_schemas:
+        item_schemas["oci_registry"] = []
     return [
         ActionConfigFieldDef(
             name="module_runs",
@@ -124,7 +107,6 @@ def _parse_module_runs(action_config: dict[str, Any]) -> tuple[list[CartographyM
     if not isinstance(raw, list) or not raw:
         return [], ["'module_runs' must be a non-empty list of module runs"]
     enabled = settings.enabled_modules()
-    registries = settings.oci_registry_ids()
     runs: list[CartographyModuleRun] = []
     errors: list[str] = []
     for index, value in enumerate(raw, start=1):
@@ -139,10 +121,8 @@ def _parse_module_runs(action_config: dict[str, Any]) -> tuple[list[CartographyM
             errors.append(f"module run {index}: module '{run.module}' is not enabled (enabled: {enabled})")
             continue
         errors.extend(f"module run {index}: {error}" for error in validate_module_params(run.module, run.params))
-        if run.module == "oci_registry":
-            registry = run.params.get(OCI_REGISTRY_ID)
-            if (registries or OCI_REGISTRY_ID in run.params) and registry not in registries:
-                errors.append(f"module run {index}: choose a configured OCI registry")
+        if run.module == "oci_registry" and "oci_registry_repositories" in run.params:
+            errors.append(f"module run {index}: connect an OCI repository query and remove oci_registry_repositories")
         runs.append(CartographyModuleRun(module=run.module, params=dict(run.params)))
     return runs, errors
 
@@ -161,18 +141,24 @@ def validate_config(action_config: dict[str, Any]) -> str | None:
     return None
 
 
-def _query_repositories(rows: list[dict[str, Any]], registry: str) -> list[str]:
-    matching = [row.get("repositories") for row in rows if row.get("registry") == registry]
-    if len(matching) != 1:
-        raise WorkflowConfigError(f"OCI registry '{registry}' needs one query input row for its registry ID")
-    repositories = matching[0]
-    if (
-        not isinstance(repositories, list)
-        or not repositories
-        or any(not isinstance(name, str) or not name for name in repositories)
-    ):
-        raise WorkflowConfigError(f"OCI registry '{registry}' needs a non-empty repositories list in its query row")
-    return sorted(set(repositories))
+def _query_registry_runs(rows: list[dict[str, Any]]) -> list[CartographyModuleRun]:
+    if not rows:
+        raise WorkflowConfigError("OCI inventory needs a query input with at least one registry row")
+    repositories_by_host: dict[str, object] = {}
+    for row in rows:
+        registry = row.get("registry")
+        if not isinstance(registry, str) or not (host := registry.strip().lower().rstrip(".")):
+            raise WorkflowConfigError("Each registry query row needs a registry hostname")
+        # An ambiguous inventory must fail for an approved host. The worker
+        # checks its allowlist first so rows for other hosts can still be skipped.
+        repositories_by_host[host] = None if host in repositories_by_host else row.get("repositories")
+    return [
+        CartographyModuleRun(
+            module="oci_registry",
+            params={_QUERY_HOST: host, _QUERY_REPOSITORIES: repositories},
+        )
+        for host, repositories in repositories_by_host.items()
+    ]
 
 
 def build_input(context: WorkflowInputContext) -> CartographySyncInput:
@@ -184,11 +170,12 @@ def build_input(context: WorkflowInputContext) -> CartographySyncInput:
     runs, errors = _parse_module_runs(context.action_config)
     if errors:
         raise WorkflowConfigError("; ".join(errors))
-    query_registries = settings.oci_query_registry_ids()
+    stages: list[CartographyStage] = []
     for run in runs:
-        registry = run.params.get(OCI_REGISTRY_ID)
-        if run.module == "oci_registry" and isinstance(registry, str) and registry in query_registries:
-            run.params[_QUERY_REPOSITORIES] = _query_repositories(context.rows, registry)
+        # Each host gets a separate invocation. Keep them sequential under the
+        # same module mutex as manually selected registries.
+        module_runs = _query_registry_runs(context.rows) if run.module == "oci_registry" else [run]
+        stages.extend(CartographyStage(runs=[item]) for item in module_runs)
     timeout_minutes = context.action_config.get("timeout_minutes")
     if isinstance(timeout_minutes, (int, float)) and not isinstance(timeout_minutes, bool) and timeout_minutes >= 1:
         timeout_seconds = int(timeout_minutes) * 60
@@ -196,9 +183,7 @@ def build_input(context: WorkflowInputContext) -> CartographySyncInput:
         timeout_seconds = settings.module_timeout_seconds()
     return CartographySyncInput(
         scheduled_query_id=context.scheduled_query_id,
-        # One run per stage: sequential, and never two runs of one module
-        # waiting on each other within a sync.
-        stages=[CartographyStage(runs=[run]) for run in runs],
+        stages=stages,
         activity_task_queue=settings.task_queue(),
         module_timeout_seconds=timeout_seconds,
         module_wait_seconds=settings.module_wait_seconds(),

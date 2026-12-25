@@ -345,8 +345,9 @@ Cartography oci intelligence module.
 Images in any OCI registry; run before the modules whose containers use them.
 
 - **Addresses:** `CARTOGRAPHY_OCI_REGISTRY_URL` (required)
+- **Worker settings:** `CARTOGRAPHY_OCI_REGISTRY_USERNAME`
 - **Optional:** `CARTOGRAPHY_OCI_REGISTRY_PASSWORD`
-- **Params:** `oci_registry_username`, `oci_registry_repositories`
+- **Input:** A query that returns registry hosts and repository lists.
 
 ## `okta`
 
