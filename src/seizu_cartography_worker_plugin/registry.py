@@ -50,6 +50,9 @@ ENUM = "enum"
 STRING_LIST = "string_list"
 
 _FLAG_TYPES = (BOOLEAN, NUMBER, STRING, ENUM, STRING_LIST)
+OCI_REGISTRY_ID = "oci_registry_id"
+OCI_REGISTRY_ID_PATTERN = r"[a-z0-9][a-z0-9_-]{0,63}"
+OCI_REGISTRY_SCOPE_PARAMS = ("oci_registry_username", "oci_registry_repositories")
 
 
 def parse_enabled_modules(value: str | None) -> list[str]:
@@ -1120,6 +1123,13 @@ def validate_module_params(module: str, params: dict[str, object]) -> list[str]:
     flags_by_name = {flag.name: flag for flag in spec.flags}
     addresses = {address.name: address for address in spec.addresses}
     for name, value in params.items():
+        if module == "oci_registry" and name == OCI_REGISTRY_ID:
+            if not isinstance(value, str) or not re.fullmatch(OCI_REGISTRY_ID_PATTERN, value):
+                errors.append(f"module '{module}': '{OCI_REGISTRY_ID}' must be a registry ID")
+            continue
+        if module == "oci_registry" and OCI_REGISTRY_ID in params and name in OCI_REGISTRY_SCOPE_PARAMS:
+            errors.append(f"module '{module}': '{name}' is configured by the registry profile")
+            continue
         flag = flags_by_name.get(name)
         if name in addresses:
             errors.append(

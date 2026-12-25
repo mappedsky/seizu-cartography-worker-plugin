@@ -55,11 +55,19 @@ are in [its README](https://github.com/mappedsky/seizu-cartography-worker#config
 | Variable | Default | What it controls |
 |---|---|---|
 | `CARTOGRAPHY_ENABLED_MODULES` | all | Comma-separated modules a workflow may use. Set the same value on the worker, which enforces it |
+| `CARTOGRAPHY_OCI_REGISTRY_IDS` | empty | Comma-separated registry IDs to expose in the OCI registry picker. Configure the same IDs on the Cartography worker |
+| `CARTOGRAPHY_OCI_QUERY_REGISTRY_IDS` | empty | Registry IDs that take their full repository list from a query input |
 | `CARTOGRAPHY_TASK_QUEUE` | `seizu-cartography` | The Temporal task queue the cartography worker polls. Set the same value on the worker |
 | `CARTOGRAPHY_MODULE_TIMEOUT_SECONDS` | `3600` | Limit for one module run, unless the activity sets its own |
 | `CARTOGRAPHY_MODULE_WAIT_SECONDS` | `3600` | How long a run waits for an overlapping run of the same module |
 | `CARTOGRAPHY_QUEUE_WAIT_SECONDS` | `600` | How long a module run waits for a cartography worker to pick it up. The sync then fails, so set it above the time a worker restart takes |
 | `CARTOGRAPHY_SYNC_RETRY_ATTEMPTS` | `2` | Attempts for one module run. Configuration errors are never retried |
+
+When `CARTOGRAPHY_OCI_REGISTRY_IDS` is set, each `oci_registry` run selects one registry. Add an
+`oci_registry` run for each registry to inventory. The worker owns endpoints and credentials and
+decides which registries accept query results. For a query-backed registry, connect a query that
+returns one `details` map per registry with `registry` and a non-empty `repositories` list.
+When enabling profiles, replace existing OCI runs with runs that select a registry.
 
 [docs/modules.md](docs/modules.md) lists the modules, their params, and the
 credentials and files each one needs on the worker.

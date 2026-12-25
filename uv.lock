@@ -669,7 +669,7 @@ wheels = [
 
 [[package]]
 name = "seizu-cartography-worker-plugin"
-version = "0.146.0.1"
+version = "0.146.0.2"
 source = { editable = "." }
 dependencies = [
     { name = "pydantic" },

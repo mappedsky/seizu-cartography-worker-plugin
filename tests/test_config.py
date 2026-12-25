@@ -9,9 +9,13 @@ from seizu_cartography_worker_plugin import config, settings
 from seizu_cartography_worker_plugin.registry import ALWAYS_ENABLED_MODULES, CARTOGRAPHY_VERSION, MODULE_REGISTRY
 
 
-def _context(**action_config: Any) -> WorkflowInputContext:
+def _context(rows: list[dict[str, Any]] | None = None, **action_config: Any) -> WorkflowInputContext:
     return WorkflowInputContext(
-        scheduled_query_id="sq-1", creator_user_id="u-1", rows=[], chat_timeout_seconds=60, action_config=action_config
+        scheduled_query_id="sq-1",
+        creator_user_id="u-1",
+        rows=rows or [],
+        chat_timeout_seconds=60,
+        action_config=action_config,
     )
 
 
@@ -22,6 +26,8 @@ def _runs(*modules: str) -> list[dict[str, Any]]:
 @pytest.fixture(autouse=True)
 def _default_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("CARTOGRAPHY_ENABLED_MODULES", raising=False)
+    monkeypatch.delenv("CARTOGRAPHY_OCI_REGISTRY_IDS", raising=False)
+    monkeypatch.delenv("CARTOGRAPHY_OCI_QUERY_REGISTRY_IDS", raising=False)
 
 
 def test_fields_come_from_the_registry() -> None:
@@ -53,6 +59,94 @@ def test_the_allowlist_limits_the_form_and_what_can_be_saved(monkeypatch: pytest
     assert "not enabled" in (config.validate_config({"module_runs": _runs("aws")}) or "")
     with pytest.raises(ValueError, match="not enabled"):
         config.build_input(_context(module_runs=_runs("aws")))
+
+
+def test_named_oci_registries_use_only_the_operator_choices(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CARTOGRAPHY_ENABLED_MODULES", "oci_registry")
+    monkeypatch.setenv("CARTOGRAPHY_OCI_REGISTRY_IDS", "internal, ghcr, internal")
+    runs = next(field for field in config.config_fields() if field.name == "module_runs")
+    assert runs.item_schemas is not None
+    (registry,) = runs.item_schemas["oci_registry"]
+    assert (registry.name, registry.type, registry.options, registry.required) == (
+        "oci_registry_id",
+        "select",
+        ["ghcr", "internal"],
+        True,
+    )
+    configured = [{"module": "oci_registry", "params": {"oci_registry_id": "ghcr"}}]
+    built = config.build_input(_context(module_runs=configured))
+    assert built.stages[0].runs[0].params == {"oci_registry_id": "ghcr"}
+    assert "choose a configured OCI registry" in (config.validate_config({"module_runs": _runs("oci_registry")}) or "")
+
+    monkeypatch.setenv("CARTOGRAPHY_OCI_REGISTRY_IDS", "internal")
+    with pytest.raises(WorkflowConfigError, match="choose a configured OCI registry"):
+        config.build_input(_context(module_runs=configured))
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"oci_registry_id": "https://unapproved.example"},
+        {"oci_registry_id": "ghcr", "oci_registry_url": "https://unapproved.example"},
+        {"oci_registry_id": "ghcr", "oci_registry_username": "admin"},
+        {"oci_registry_id": "ghcr", "oci_registry_repositories": "mappedsky/other"},
+        {"oci_registry_id": "ghcr", "oci_registry_query_repositories": ["mappedsky/other"]},
+    ],
+)
+def test_named_oci_registry_rejects_workflow_overrides(monkeypatch: pytest.MonkeyPatch, params: dict[str, str]) -> None:
+    monkeypatch.setenv("CARTOGRAPHY_OCI_REGISTRY_IDS", "ghcr")
+    assert config.validate_config({"module_runs": [{"module": "oci_registry", "params": params}]}) is not None
+
+
+def test_oci_registry_keeps_the_legacy_form_when_no_profiles_are_configured() -> None:
+    runs = next(field for field in config.config_fields() if field.name == "module_runs")
+    assert runs.item_schemas is not None
+    assert {field.name for field in runs.item_schemas["oci_registry"]} == {
+        "oci_registry_username",
+        "oci_registry_repositories",
+    }
+    assert config.validate_config({"module_runs": _runs("oci_registry")}) is None
+
+
+def test_query_lists_are_bound_to_their_named_registry(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CARTOGRAPHY_OCI_REGISTRY_IDS", "dockerhub,internal,ghcr")
+    monkeypatch.setenv("CARTOGRAPHY_OCI_QUERY_REGISTRY_IDS", "ghcr,dockerhub")
+    runs = [
+        {"module": "oci_registry", "params": {"oci_registry_id": registry}}
+        for registry in ("dockerhub", "internal", "ghcr")
+    ]
+    rows = [
+        {"registry": "ghcr", "repositories": ["mappedsky/worker", "mappedsky/seizu", "mappedsky/worker"]},
+        {"registry": "dockerhub", "repositories": ["library/alpine"]},
+        {"registry": "internal", "repositories": ["team/app"]},
+    ]
+    stages = config.build_input(_context(rows=rows, module_runs=runs)).stages
+    assert [stage.runs[0].params for stage in stages] == [
+        {"oci_registry_id": "dockerhub", "oci_registry_query_repositories": ["library/alpine"]},
+        {"oci_registry_id": "internal"},
+        {"oci_registry_id": "ghcr", "oci_registry_query_repositories": ["mappedsky/seizu", "mappedsky/worker"]},
+    ]
+    assert runs[-1]["params"] == {"oci_registry_id": "ghcr"}
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [],
+        [{"registry": "dockerhub", "repositories": ["library/alpine"]}],
+        [{"registry": "ghcr", "repositories": []}],
+        [{"registry": "ghcr", "repositories": "mappedsky/seizu"}],
+        [{"registry": "ghcr", "repositories": ["mappedsky/seizu"]}] * 2,
+    ],
+)
+def test_missing_or_ambiguous_query_scope_fails_before_dispatch(
+    monkeypatch: pytest.MonkeyPatch, rows: list[dict[str, Any]]
+) -> None:
+    monkeypatch.setenv("CARTOGRAPHY_OCI_REGISTRY_IDS", "ghcr")
+    monkeypatch.setenv("CARTOGRAPHY_OCI_QUERY_REGISTRY_IDS", "ghcr")
+    runs = [{"module": "oci_registry", "params": {"oci_registry_id": "ghcr"}}]
+    with pytest.raises(WorkflowConfigError, match="OCI registry 'ghcr' needs"):
+        config.build_input(_context(rows=rows, module_runs=runs))
 
 
 @pytest.mark.parametrize("value", [None, [], "cve"])
