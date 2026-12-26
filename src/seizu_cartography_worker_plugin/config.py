@@ -89,7 +89,7 @@ def config_fields() -> list[ActionConfigFieldDef]:
             type="boolean",
             required=False,
             default=False,
-            description="Stop before the next module run if one fails.",
+            description="Skip later stages when a stage fails.",
         ),
         ActionConfigFieldDef(
             name="timeout_minutes",
@@ -102,7 +102,9 @@ def config_fields() -> list[ActionConfigFieldDef]:
     ]
 
 
-def _parse_module_runs(action_config: dict[str, Any]) -> tuple[list[CartographyModuleRun], list[str]]:
+def _parse_module_runs(
+    action_config: dict[str, Any], *, defer_oci_errors: bool = False
+) -> tuple[list[CartographyModuleRun], list[str]]:
     raw = action_config.get("module_runs")
     if not isinstance(raw, list) or not raw:
         return [], ["'module_runs' must be a non-empty list of module runs"]
@@ -115,15 +117,24 @@ def _parse_module_runs(action_config: dict[str, Any]) -> tuple[list[CartographyM
         except ValidationError as exc:
             first = exc.errors()[0]
             location = ".".join(str(part) for part in first["loc"])
-            errors.append(f"module run {index}: {location + ': ' if location else ''}{first['msg']}")
+            error = f"module run {index}: {location + ': ' if location else ''}{first['msg']}"
+            if defer_oci_errors and isinstance(value, dict) and value.get("module") == "oci_registry":
+                runs.append(CartographyModuleRun(module="oci_registry", config_error=error))
+            else:
+                errors.append(error)
             continue
+        run_errors = []
         if run.module not in enabled:
-            errors.append(f"module run {index}: module '{run.module}' is not enabled (enabled: {enabled})")
-            continue
-        errors.extend(f"module run {index}: {error}" for error in validate_module_params(run.module, run.params))
-        if run.module == "oci_registry" and "oci_registry_repositories" in run.params:
-            errors.append(f"module run {index}: connect an OCI repository query and remove oci_registry_repositories")
-        runs.append(CartographyModuleRun(module=run.module, params=dict(run.params)))
+            run_errors.append(f"module '{run.module}' is not enabled (enabled: {enabled})")
+        else:
+            run_errors.extend(validate_module_params(run.module, run.params))
+            if run.module == "oci_registry" and "oci_registry_repositories" in run.params:
+                run_errors.append("connect an OCI repository query and remove oci_registry_repositories")
+        if run_errors and defer_oci_errors and run.module == "oci_registry":
+            runs.append(CartographyModuleRun(module=run.module, config_error="; ".join(run_errors)))
+        else:
+            errors.extend(f"module run {index}: {error}" for error in run_errors)
+            runs.append(CartographyModuleRun(module=run.module, params=dict(run.params)))
     return runs, errors
 
 
@@ -143,22 +154,35 @@ def validate_config(action_config: dict[str, Any]) -> str | None:
 
 def _query_registry_runs(rows: list[dict[str, Any]]) -> list[CartographyModuleRun]:
     if not rows:
-        raise WorkflowConfigError("OCI inventory needs a query input with at least one registry row")
+        return [
+            CartographyModuleRun(
+                module="oci_registry", config_error="OCI inventory needs a query input with at least one registry row"
+            )
+        ]
     repositories_by_host: dict[str, object] = {}
+    malformed = False
     for row in rows:
         registry = row.get("registry")
         if not isinstance(registry, str) or not (host := registry.strip().lower().rstrip(".")):
-            raise WorkflowConfigError("Each registry query row needs a registry hostname")
+            malformed = True
+            continue
         # An ambiguous inventory must fail for an approved host. The worker
         # checks its allowlist first so rows for other hosts can still be skipped.
         repositories_by_host[host] = None if host in repositories_by_host else row.get("repositories")
-    return [
+    runs = [
         CartographyModuleRun(
             module="oci_registry",
             params={_QUERY_HOST: host, _QUERY_REPOSITORIES: repositories},
         )
         for host, repositories in repositories_by_host.items()
     ]
+    if malformed:
+        runs.append(
+            CartographyModuleRun(
+                module="oci_registry", config_error="Each registry query row needs a registry hostname"
+            )
+        )
+    return runs
 
 
 def build_input(context: WorkflowInputContext) -> CartographySyncInput:
@@ -167,15 +191,15 @@ def build_input(context: WorkflowInputContext) -> CartographySyncInput:
     Raises ``WorkflowConfigError`` when it is no longer valid, for example after an operator
     narrowed CARTOGRAPHY_ENABLED_MODULES.
     """
-    runs, errors = _parse_module_runs(context.action_config)
+    runs, errors = _parse_module_runs(context.action_config, defer_oci_errors=True)
     if errors:
         raise WorkflowConfigError("; ".join(errors))
     stages: list[CartographyStage] = []
     for run in runs:
-        # Each host gets a separate invocation. Keep them sequential under the
-        # same module mutex as manually selected registries.
-        module_runs = _query_registry_runs(context.rows) if run.module == "oci_registry" else [run]
-        stages.extend(CartographyStage(runs=[item]) for item in module_runs)
+        if run.module == "oci_registry" and not run.config_error:
+            stages.append(CartographyStage(runs=_query_registry_runs(context.rows), oci_registry_query=True))
+        else:
+            stages.append(CartographyStage(runs=[run]))
     timeout_minutes = context.action_config.get("timeout_minutes")
     if isinstance(timeout_minutes, (int, float)) and not isinstance(timeout_minutes, bool) and timeout_minutes >= 1:
         timeout_seconds = int(timeout_minutes) * 60

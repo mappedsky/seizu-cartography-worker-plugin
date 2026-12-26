@@ -1,7 +1,8 @@
 """Cartography sync pipeline workflows.
 
-Deterministic orchestration only: stages run sequentially; module runs within
-a stage run in parallel. Each module run is a ``cartography_module`` child
+Deterministic orchestration only: stages run sequentially. Module runs within
+a stage run in parallel unless they inventory hosts from an OCI query.
+Each module run is a ``cartography_module`` child
 workflow whose fixed workflow ID (``seizu-cartography-module:{module}``) is
 the per-module mutex. Temporal allows one open workflow per ID, so overlapping
 runs of one module (across stages, schedules and worker replicas) serialize on
@@ -43,6 +44,7 @@ with workflow.unsafe.imports_passed_through():
         WORKER_UNAVAILABLE,
         CartographyModuleActivityInput,
         CartographyModuleResult,
+        CartographyModuleRun,
         CartographyModuleRunRequest,
         CartographyStage,
         CartographyStageResult,
@@ -116,10 +118,7 @@ class CartographySyncWorkflow:
                 stage_results.append(self._skipped_stage(stage))
                 continue
             workflow.logger.info("Starting stage %d/%d: %s", stage_number, len(sync_input.stages), modules)
-            settled = await asyncio.gather(
-                *[self._run_module(sync_input, run.module, run.params) for run in stage.runs],
-                return_exceptions=True,
-            )
+            settled = await self._run_stage(sync_input, stage)
             results: list[CartographyModuleResult] = []
             worker_failure: ApplicationError | None = None
             for run, outcome in zip(stage.runs, settled, strict=True):
@@ -132,7 +131,14 @@ class CartographySyncWorkflow:
                         worker_failure = root
                     results.append(CartographyModuleResult(module=run.module, status="failed", output_tail=failure))
                 else:
+                    if outcome.status == "failed":
+                        had_failure = True
                     results.append(outcome)
+            if stage.oci_registry_query and results and all(result.status == "skipped" for result in results):
+                had_failure = True
+                message = "None of the OCI registry hosts returned by the query are on the worker allowlist"
+                workflow.logger.error(message)
+                results.append(CartographyModuleResult(module="oci_registry", status="failed", output_tail=message))
             workflow.logger.info(
                 "Finished stage %d/%d: %s",
                 stage_number,
@@ -175,6 +181,23 @@ class CartographySyncWorkflow:
                 for run in stage.runs
             ]
         )
+
+    async def _run_stage(
+        self, sync_input: CartographySyncInput, stage: CartographyStage
+    ) -> list[CartographyModuleResult | BaseException]:
+        async def run_module(run: CartographyModuleRun) -> CartographyModuleResult:
+            if run.config_error:
+                return CartographyModuleResult(module=run.module, status="failed", output_tail=run.config_error)
+            return await self._run_module(sync_input, run.module, run.params)
+
+        if not stage.oci_registry_query:
+            return await asyncio.gather(*(run_module(run) for run in stage.runs), return_exceptions=True)
+
+        results: list[CartographyModuleResult | BaseException] = []
+        for run in stage.runs:
+            (result,) = await asyncio.gather(run_module(run), return_exceptions=True)
+            results.append(result)
+        return results
 
     @staticmethod
     async def _run_module(

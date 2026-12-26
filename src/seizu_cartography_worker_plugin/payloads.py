@@ -29,13 +29,15 @@ class CartographyModuleRun:
 
     module: str
     params: dict[str, Any] = field(default_factory=dict)
+    config_error: str | None = None
 
 
 @dataclass
 class CartographyStage:
-    """Module runs executed in parallel; stages themselves run sequentially."""
+    """One sequential stage, with parallel runs except for hosts in an OCI query."""
 
     runs: list[CartographyModuleRun] = field(default_factory=list)
+    oci_registry_query: bool = False
 
 
 @dataclass

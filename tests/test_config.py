@@ -82,8 +82,9 @@ def test_oci_registry_has_no_workflow_form_parameters() -> None:
 
 def test_legacy_oci_username_is_a_worker_setting() -> None:
     runs = [{"module": "oci_registry", "params": {"oci_registry_username": "inventory"}}]
-    with pytest.raises(WorkflowConfigError, match="CARTOGRAPHY_OCI_REGISTRY_USERNAME"):
-        config.build_input(_context(module_runs=runs))
+    assert "CARTOGRAPHY_OCI_REGISTRY_USERNAME" in (config.validate_config({"module_runs": runs}) or "")
+    stage = config.build_input(_context(module_runs=runs)).stages[0]
+    assert "CARTOGRAPHY_OCI_REGISTRY_USERNAME" in (stage.runs[0].config_error or "")
 
 
 def test_query_registry_rows_are_planned_independently_in_order() -> None:
@@ -97,12 +98,11 @@ def test_query_registry_rows_are_planned_independently_in_order() -> None:
     ).stages
     assert [[run.module for run in stage.runs] for stage in stages] == [
         ["create-indexes"],
-        ["oci_registry"],
-        ["oci_registry"],
-        ["oci_registry"],
+        ["oci_registry", "oci_registry", "oci_registry"],
         ["trivy"],
     ]
-    assert [stage.runs[0].params for stage in stages[1:4]] == [
+    assert stages[1].oci_registry_query
+    assert [run.params for run in stages[1].runs] == [
         {"oci_registry_query_host": row["registry"], "oci_registry_query_repositories": row["repositories"]}
         for row in rows
     ]
@@ -123,9 +123,19 @@ def test_duplicate_registry_rows_do_not_produce_multiple_inventory_runs() -> Non
         ([{"repositories": ["mappedsky/seizu"]}], "needs a registry hostname"),
     ],
 )
-def test_missing_registry_query_input_fails_before_dispatch(rows: list[dict[str, Any]], message: str) -> None:
-    with pytest.raises(WorkflowConfigError, match=message):
-        config.build_input(_context(rows=rows, module_runs=_runs("oci_registry")))
+def test_missing_registry_query_input_marks_only_oci_for_failure(rows: list[dict[str, Any]], message: str) -> None:
+    built = config.build_input(_context(rows=rows, module_runs=_runs("kubernetes", "oci_registry", "github")))
+    assert [stage.runs[0].module for stage in built.stages] == ["kubernetes", "oci_registry", "github"]
+    assert [stage.runs[0].config_error for stage in built.stages[::2]] == [None, None]
+    assert message in (built.stages[1].runs[0].config_error or "")
+
+
+def test_legacy_oci_repository_param_marks_only_oci_for_failure() -> None:
+    runs = [{"module": "oci_registry", "params": {"oci_registry_repositories": "team/app"}}, *_runs("github")]
+    assert config.validate_config({"module_runs": runs})
+    stages = config.build_input(_context(module_runs=runs)).stages
+    assert "connect an OCI repository query" in (stages[0].runs[0].config_error or "")
+    assert stages[1].runs[0].config_error is None
 
 
 @pytest.mark.parametrize("value", [None, [], "cve"])
