@@ -51,12 +51,16 @@ def _section(spec: CartographyModuleSpec) -> str:
         details.append(f"- **Required:** {_names(spec.required_env)}")
     if spec.addresses:
         details.append(f"- **Addresses:** {', '.join(_address(address) for address in spec.addresses)}")
+    if spec.worker_settings:
+        details.append(f"- **Worker settings:** {', '.join(_address(setting) for setting in spec.worker_settings)}")
     if spec.optional_env:
         details.append(f"- **Optional:** {_names(spec.optional_env)}")
     paths = [value for _, _, value in (token.partition("=") for token in spec.fixed_argv) if value.startswith("/")]
     if paths:
         details.append(f"- **Files:** {_names(tuple(paths))}")
-    if spec.flags:
+    if spec.name == "oci_registry":
+        details.append("- **Input:** A query that returns registry hosts and repository lists.")
+    elif spec.flags:
         details.append(f"- **Params:** {', '.join(_param(flag) for flag in spec.flags)}")
     return "\n".join([*lines, *(["", *details] if details else [])]) + "\n"
 

@@ -30,8 +30,9 @@ PLUGIN = WorkflowPlugin(
             name="cartography_sync",
             description=(
                 "Runs the configured cartography intel-module runs sequentially on"
-                " the dedicated cartography worker. Consumes no input rows; for"
-                " parallel syncs place multiple cartography activities in one"
+                " the dedicated cartography worker. OCI registry inventory uses"
+                " registry hosts and repository lists from the input query. For parallel syncs,"
+                " place multiple cartography activities in one"
                 " workflow stage."
             ),
             input_factory=config.build_input,

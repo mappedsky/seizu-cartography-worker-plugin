@@ -70,6 +70,13 @@ async def _mock_run_module_fail_github(inp: CartographyModuleActivityInput) -> C
 
 
 @activity.defn(name="run_cartography_module")
+async def _mock_run_registry(inp: CartographyModuleActivityInput) -> CartographyModuleResult:
+    _started.append(inp.module)
+    status = "skipped" if inp.params.get("oci_registry_query_host") == "unapproved.example" else "completed"
+    return CartographyModuleResult(module=inp.module, status=status)
+
+
+@activity.defn(name="run_cartography_module")
 async def _mock_run_module_hold(inp: CartographyModuleActivityInput) -> CartographyModuleResult:
     global _concurrent, _max_concurrent
     _concurrent += 1
@@ -136,6 +143,69 @@ async def test_failure_recorded_and_later_stages_still_run() -> None:
     assert result["stages"][0]["results"][0]["status"] == "failed"
     assert "boom" in result["stages"][0]["results"][0]["output_tail"]
     assert result["stages"][1]["results"][0]["status"] == "completed"
+
+
+@pytest.mark.parametrize("include_approved", [False, True])
+async def test_oci_query_with_no_approved_host_reports_failure(include_approved: bool) -> None:
+    _started.clear()
+    registries = [CartographyModuleRun(module="oci_registry", params={"oci_registry_query_host": "unapproved.example"})]
+    if include_approved:
+        registries.append(CartographyModuleRun(module="oci_registry", params={"oci_registry_query_host": "ghcr.io"}))
+    stages = [
+        CartographyStage(runs=registries, oci_registry_query=True),
+        CartographyStage([CartographyModuleRun("aws")]),
+    ]
+    result = await _execute(_input(stages, "carto-oci"), "carto-oci", _mock_run_registry)
+    assert result["status"] == ("completed" if include_approved else "completed_with_errors")
+    assert result["stages"][0]["results"][0]["status"] == "skipped"
+    if not include_approved:
+        error = result["stages"][0]["results"][-1]
+        assert error["status"] == "failed"
+        assert "worker allowlist" in error["output_tail"]
+    assert _started[-1] == "aws"
+
+
+async def test_oci_input_error_is_reported_without_dispatching_a_worker_activity() -> None:
+    _started.clear()
+    stages = [
+        CartographyStage([CartographyModuleRun("kubernetes")]),
+        CartographyStage(
+            [CartographyModuleRun("oci_registry", config_error="Connect a query")], oci_registry_query=True
+        ),
+        CartographyStage([CartographyModuleRun("github")]),
+    ]
+    result = await _execute(_input(stages, "carto-oci-input"), "carto-oci-input", _mock_run_module)
+    assert _started == ["kubernetes", "github"]
+    assert result["status"] == "completed_with_errors"
+    assert result["stages"][1]["results"][0]["output_tail"] == "Connect a query"
+
+
+async def test_oci_query_runs_hosts_in_order_after_host_specific_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    events: list[str] = []
+
+    async def run_host(
+        sync_input: CartographySyncInput, module: str, params: dict[str, Any]
+    ) -> CartographyModuleResult:
+        host = params["oci_registry_query_host"]
+        events.append(f"start {host}")
+        await asyncio.sleep(0)
+        events.append(f"finish {host}")
+        if host == "first.example":
+            raise ApplicationError("repository unavailable", type="CartographyModuleFailed")
+        return CartographyModuleResult(module=module, status="completed")
+
+    monkeypatch.setattr(CartographySyncWorkflow, "_run_module", staticmethod(run_host))
+    stage = CartographyStage(
+        [
+            CartographyModuleRun("oci_registry", {"oci_registry_query_host": host})
+            for host in ("first.example", "second.example")
+        ],
+        oci_registry_query=True,
+    )
+    results = await CartographySyncWorkflow()._run_stage(_input([stage], "carto-oci"), stage)
+    assert events == ["start first.example", "finish first.example", "start second.example", "finish second.example"]
+    assert isinstance(results[0], ApplicationError)
+    assert isinstance(results[1], CartographyModuleResult)
 
 
 async def test_stop_on_failure_skips_remaining_stages() -> None:
@@ -288,3 +358,26 @@ async def test_a_version_mismatch_is_not_retried_and_fails_the_sync() -> None:
         await _execute(_input(stages, "carto-q7", retry_attempts=3), "carto-q7", refuse)
     assert _started == ["github"]
     assert "other version" in str(excinfo.value.cause)
+
+
+async def test_oci_query_stops_dispatching_hosts_on_version_mismatch() -> None:
+    hosts: list[str] = []
+
+    @activity.defn(name="run_cartography_module")
+    async def refuse(inp: CartographyModuleActivityInput) -> CartographyModuleResult:
+        hosts.append(inp.params["oci_registry_query_host"])
+        raise ApplicationError("incompatible plugin", type="CartographyVersionMismatch")
+
+    stages = [
+        CartographyStage(
+            [
+                CartographyModuleRun("oci_registry", {"oci_registry_query_host": host})
+                for host in ("first.example", "second.example")
+            ],
+            oci_registry_query=True,
+        ),
+    ]
+    with pytest.raises(WorkflowFailureError, match="Workflow execution failed") as error:
+        await _execute(_input(stages, "carto-oci-mismatch"), "carto-oci-mismatch", refuse)
+    assert "incompatible plugin" in str(error.value.cause)
+    assert hosts == ["first.example"]

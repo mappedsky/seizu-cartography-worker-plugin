@@ -9,9 +9,13 @@ from seizu_cartography_worker_plugin import config, settings
 from seizu_cartography_worker_plugin.registry import ALWAYS_ENABLED_MODULES, CARTOGRAPHY_VERSION, MODULE_REGISTRY
 
 
-def _context(**action_config: Any) -> WorkflowInputContext:
+def _context(rows: list[dict[str, Any]] | None = None, **action_config: Any) -> WorkflowInputContext:
     return WorkflowInputContext(
-        scheduled_query_id="sq-1", creator_user_id="u-1", rows=[], chat_timeout_seconds=60, action_config=action_config
+        scheduled_query_id="sq-1",
+        creator_user_id="u-1",
+        rows=rows or [],
+        chat_timeout_seconds=60,
+        action_config=action_config,
     )
 
 
@@ -53,6 +57,92 @@ def test_the_allowlist_limits_the_form_and_what_can_be_saved(monkeypatch: pytest
     assert "not enabled" in (config.validate_config({"module_runs": _runs("aws")}) or "")
     with pytest.raises(ValueError, match="not enabled"):
         config.build_input(_context(module_runs=_runs("aws")))
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"oci_registry_url": "https://unapproved.example"},
+        {"oci_registry_username": "admin"},
+        {"oci_registry_repositories": "mappedsky/other"},
+        {"oci_registry_query_host": "ghcr.io"},
+        {"oci_registry_query_repositories": ["mappedsky/other"]},
+    ],
+)
+def test_oci_registry_rejects_workflow_overrides(params: dict[str, Any]) -> None:
+    assert config.validate_config({"module_runs": [{"module": "oci_registry", "params": params}]}) is not None
+
+
+def test_oci_registry_has_no_workflow_form_parameters() -> None:
+    runs = next(field for field in config.config_fields() if field.name == "module_runs")
+    assert runs.item_schemas is not None
+    assert runs.item_schemas["oci_registry"] == []
+    assert config.validate_config({"module_runs": _runs("oci_registry")}) is None
+
+
+def test_legacy_oci_username_is_a_worker_setting() -> None:
+    runs = [{"module": "oci_registry", "params": {"oci_registry_username": "inventory"}}]
+    assert "CARTOGRAPHY_OCI_REGISTRY_USERNAME" in (config.validate_config({"module_runs": runs}) or "")
+    stage = config.build_input(_context(module_runs=runs)).stages[0]
+    assert "CARTOGRAPHY_OCI_REGISTRY_USERNAME" in (stage.runs[0].config_error or "")
+
+
+def test_query_registry_rows_are_planned_independently_in_order() -> None:
+    rows = [
+        {"registry": "ghcr.io", "repositories": ["mappedsky/worker", "mappedsky/seizu"]},
+        {"registry": "docker.io", "repositories": ["library/alpine"]},
+        {"registry": "unapproved.example", "repositories": ["team/app"]},
+    ]
+    stages = config.build_input(
+        _context(rows=rows, module_runs=_runs("create-indexes", "oci_registry", "trivy"))
+    ).stages
+    assert [[run.module for run in stage.runs] for stage in stages] == [
+        ["create-indexes"],
+        ["oci_registry", "oci_registry", "oci_registry"],
+        ["trivy"],
+    ]
+    assert stages[1].oci_registry_query
+    assert [run.params for run in stages[1].runs] == [
+        {"oci_registry_query_host": row["registry"], "oci_registry_query_repositories": row["repositories"]}
+        for row in rows
+    ]
+
+
+def test_duplicate_registry_rows_do_not_produce_multiple_inventory_runs() -> None:
+    rows = [{"registry": "ghcr.io", "repositories": ["mappedsky/seizu"]}] * 2
+    stages = config.build_input(_context(rows=rows, module_runs=_runs("oci_registry"))).stages
+    assert [stage.runs[0].params for stage in stages] == [
+        {"oci_registry_query_host": "ghcr.io", "oci_registry_query_repositories": None}
+    ]
+
+
+def test_duplicate_oci_modules_share_the_first_query_stage() -> None:
+    rows = [{"registry": "ghcr.io", "repositories": ["mappedsky/seizu"]}]
+    stages = config.build_input(_context(rows=rows, module_runs=_runs("oci_registry", "github", "oci_registry"))).stages
+    assert [stage.oci_registry_query for stage in stages] == [True, False]
+    assert [[run.module for run in stage.runs] for stage in stages] == [["oci_registry"], ["github"]]
+
+
+@pytest.mark.parametrize(
+    ("rows", "message"),
+    [
+        ([], "needs a query input"),
+        ([{"repositories": ["mappedsky/seizu"]}], "needs a registry hostname"),
+    ],
+)
+def test_missing_registry_query_input_marks_only_oci_for_failure(rows: list[dict[str, Any]], message: str) -> None:
+    built = config.build_input(_context(rows=rows, module_runs=_runs("kubernetes", "oci_registry", "github")))
+    assert [stage.runs[0].module for stage in built.stages] == ["kubernetes", "oci_registry", "github"]
+    assert [stage.runs[0].config_error for stage in built.stages[::2]] == [None, None]
+    assert message in (built.stages[1].runs[0].config_error or "")
+
+
+def test_legacy_oci_repository_param_marks_only_oci_for_failure() -> None:
+    runs = [{"module": "oci_registry", "params": {"oci_registry_repositories": "team/app"}}, *_runs("github")]
+    assert config.validate_config({"module_runs": runs})
+    stages = config.build_input(_context(module_runs=runs)).stages
+    assert "connect an OCI repository query" in (stages[0].runs[0].config_error or "")
+    assert stages[1].runs[0].config_error is None
 
 
 @pytest.mark.parametrize("value", [None, [], "cve"])

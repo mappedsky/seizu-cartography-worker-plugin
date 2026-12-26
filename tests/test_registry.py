@@ -82,6 +82,14 @@ def test_credential_env_var_names_are_fixed_constants() -> None:
     assert "--crowdstrike-client-secret-env-var=CARTOGRAPHY_CROWDSTRIKE_CLIENT_SECRET" in argv
 
 
+def test_oci_registry_argv_gets_username_from_worker_settings() -> None:
+    assert module_address_argv(
+        "oci_registry",
+        {"CARTOGRAPHY_OCI_REGISTRY_URL": "https://registry.example", "CARTOGRAPHY_OCI_REGISTRY_USERNAME": "inventory"},
+    ) == ["--oci-registry-url=https://registry.example", "--oci-registry-username=inventory"]
+    assert validate_module_params("oci_registry", {"oci_registry_username": "other"})
+
+
 def test_repeatable_string_list_emits_one_flag_per_value() -> None:
     argv = build_module_argv("cve_metadata", {"cve_metadata_src": ["nvd", "epss"]})
     assert "--cve-metadata-src=nvd" in argv

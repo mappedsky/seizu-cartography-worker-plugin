@@ -92,10 +92,7 @@ class FlagSpec:
 
 @dataclass(frozen=True)
 class AddressSpec:
-    """A cartography CLI flag naming a service or a report source, set by the operator on the worker.
-
-    Cartography uses the module's credentials there, so it is never a param.
-    """
+    """A Cartography CLI string supplied by the worker, such as an address or username."""
 
     name: str  # e.g. "wiz_auth_url", also the param it is refused as
     flag: str  # e.g. "--wiz-auth-url"
@@ -132,6 +129,7 @@ class CartographyModuleSpec:
     # Upstream options deliberately never emitted, each for a reason given
     # where it is set. The contract check accepts them as reviewed.
     unsupported_flags: tuple[str, ...] = ()
+    worker_settings: tuple[AddressSpec, ...] = ()
 
 
 # Credential-free structural stages that must never be blocked by the operator
@@ -221,6 +219,7 @@ def _module(
     *,
     flags: tuple[FlagSpec, ...] = (),
     addresses: tuple[AddressSpec, ...] = (),
+    worker_settings: tuple[AddressSpec, ...] = (),
     fixed_argv: tuple[str, ...] = (),
     required_env: tuple[str, ...] = (),
     optional_env: tuple[str, ...] = (),
@@ -234,6 +233,7 @@ def _module(
         description=description or f"Cartography {name.replace('_', ' ')} intelligence module.",
         flags=flags,
         addresses=addresses,
+        worker_settings=worker_settings,
         fixed_argv=fixed_argv,
         required_env=required_env,
         optional_env=optional_env,
@@ -1017,8 +1017,8 @@ MODULE_REGISTRY: dict[str, CartographyModuleSpec] = {
     "oci_registry": _module(
         "oci_registry",
         addresses=(_address("oci_registry_url", required=True),),
+        worker_settings=(_address("oci_registry_username"),),
         flags=(
-            _flag("oci_registry_username", pattern=ANY_VALUE, description="Omit for anonymous access."),
             _flag(
                 "oci_registry_repositories",
                 pattern=r"[a-z0-9._/,-]+",
@@ -1118,13 +1118,13 @@ def validate_module_params(module: str, params: dict[str, object]) -> list[str]:
         return [f"unknown cartography module '{module}' (known: {sorted(MODULE_REGISTRY)})"]
     errors: list[str] = []
     flags_by_name = {flag.name: flag for flag in spec.flags}
-    addresses = {address.name: address for address in spec.addresses}
+    worker_settings = {setting.name: setting for setting in (*spec.addresses, *spec.worker_settings)}
     for name, value in params.items():
         flag = flags_by_name.get(name)
-        if name in addresses:
+        if name in worker_settings:
             errors.append(
                 f"module '{module}': '{name}' is a setting of the cartography worker, not a param;"
-                f" set {addresses[name].env} there and remove it here"
+                f" set {worker_settings[name].env} there and remove it here"
             )
             continue
         if flag is None:
@@ -1184,19 +1184,20 @@ def build_module_argv(module: str, params: dict[str, object]) -> list[str]:
 
 
 def module_address_argv(module: str, environ: Mapping[str, str]) -> list[str]:
-    """The argv naming the services of one module, from the worker's environment.
+    """The service addresses and other operator-supplied argv for one module.
 
     A required address that is not set is left out: ``module_env`` lists it as a
     required variable. Raises ``ValueError`` for one that is not usable.
     """
     argv: list[str] = []
-    for address in MODULE_REGISTRY[module].addresses:
-        value = environ.get(address.env) or address.default
+    spec = MODULE_REGISTRY[module]
+    for setting in (*spec.addresses, *spec.worker_settings):
+        value = environ.get(setting.env) or setting.default
         if value is None:
             continue
         if not _VALUE_RE.fullmatch(value):
-            raise ValueError(f"{address.env} contains characters outside the allowed set")
-        argv.append(f"{address.flag}={value}")
+            raise ValueError(f"{setting.env} contains characters outside the allowed set")
+        argv.append(f"{setting.flag}={value}")
     return argv
 
 
@@ -1211,7 +1212,7 @@ def module_env(module: str, params: dict[str, object]) -> tuple[tuple[str, ...],
     emitted = _emitted_flags(spec, params)
     replaced = _replaced_env(emitted)
     required = [name for name in spec.required_env if name not in replaced]
-    required.extend(address.env for address in spec.addresses if address.required)
+    required.extend(setting.env for setting in (*spec.addresses, *spec.worker_settings) if setting.required)
     for flag, _ in emitted:
         required.extend(name for name in flag.requires_env if name not in required)
     optional = [name for name in spec.optional_env if name not in replaced and name not in required]
