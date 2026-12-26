@@ -126,9 +126,8 @@ class CartographySyncWorkflow:
                     failure = self._failure_text(outcome)
                     workflow.logger.error("Cartography module %s failed: %s", run.module, failure)
                     had_failure = True
-                    root = self._root_cause(outcome)
-                    if isinstance(root, ApplicationError) and root.type in _WORKER_FAILURES:
-                        worker_failure = root
+                    if worker_error := self._worker_failure(outcome):
+                        worker_failure = worker_error
                     results.append(CartographyModuleResult(module=run.module, status="failed", output_tail=failure))
                 else:
                     if outcome.status == "failed":
@@ -171,6 +170,13 @@ class CartographySyncWorkflow:
     def _failure_text(cls, exc: BaseException) -> str:
         return str(cls._root_cause(exc))
 
+    @classmethod
+    def _worker_failure(cls, exc: BaseException) -> ApplicationError | None:
+        root = cls._root_cause(exc)
+        if isinstance(root, ApplicationError) and root.type in _WORKER_FAILURES:
+            return root
+        return None
+
     @staticmethod
     def _skipped_stage(stage: CartographyStage) -> CartographyStageResult:
         return CartographyStageResult(
@@ -196,6 +202,11 @@ class CartographySyncWorkflow:
         results: list[CartographyModuleResult | BaseException] = []
         for run in stage.runs:
             (result,) = await asyncio.gather(run_module(run), return_exceptions=True)
+            if isinstance(result, BaseException) and (failure := self._worker_failure(result)):
+                # Existing histories may already have started the next host.
+                if workflow.patched("oci-registry-stop-on-worker-failure"):
+                    workflow.logger.error("Cartography module %s failed: %s", run.module, failure)
+                    raise ApplicationError(failure.message, type=failure.type, non_retryable=True) from None
             results.append(result)
         return results
 

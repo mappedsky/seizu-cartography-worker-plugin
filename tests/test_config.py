@@ -116,6 +116,13 @@ def test_duplicate_registry_rows_do_not_produce_multiple_inventory_runs() -> Non
     ]
 
 
+def test_duplicate_oci_modules_share_the_first_query_stage() -> None:
+    rows = [{"registry": "ghcr.io", "repositories": ["mappedsky/seizu"]}]
+    stages = config.build_input(_context(rows=rows, module_runs=_runs("oci_registry", "github", "oci_registry"))).stages
+    assert [stage.oci_registry_query for stage in stages] == [True, False]
+    assert [[run.module for run in stage.runs] for stage in stages] == [["oci_registry"], ["github"]]
+
+
 @pytest.mark.parametrize(
     ("rows", "message"),
     [

@@ -64,6 +64,7 @@ are in [its README](https://github.com/mappedsky/seizu-cartography-worker#config
 An `oci_registry` run uses a query that returns one `details` map per host, with
 `registry` and its complete `repositories` list. The worker owns the allowlist,
 endpoints, and credentials. Unapproved hosts are skipped with a warning.
+The first `oci_registry` entry in a Cartography activity inventories the query's hosts once.
 When upgrading a manually configured OCI run, replace the run and connect
 the activity to the query. Plugin 0.146.0.2 requires explicit repository lists
 from the query, including for workflows that previously read a registry's full catalog.

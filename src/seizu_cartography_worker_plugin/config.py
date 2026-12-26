@@ -195,9 +195,12 @@ def build_input(context: WorkflowInputContext) -> CartographySyncInput:
     if errors:
         raise WorkflowConfigError("; ".join(errors))
     stages: list[CartographyStage] = []
+    has_oci_query_stage = False
     for run in runs:
         if run.module == "oci_registry" and not run.config_error:
-            stages.append(CartographyStage(runs=_query_registry_runs(context.rows), oci_registry_query=True))
+            if not has_oci_query_stage:
+                stages.append(CartographyStage(runs=_query_registry_runs(context.rows), oci_registry_query=True))
+                has_oci_query_stage = True
         else:
             stages.append(CartographyStage(runs=[run]))
     timeout_minutes = context.action_config.get("timeout_minutes")
